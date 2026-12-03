@@ -1,0 +1,176 @@
+# 9. Tổ chức code: DDD thực dụng với Elysia và TypeScript
+
+## Mục tiêu và phạm vi
+
+Tài liệu này là **định hướng đề xuất**, không mô tả cấu trúc đã tồn tại. Hiện `backend-iot/` mới là project Bun khởi tạo; chưa có Elysia, Drizzle hay các module bên dưới. Tên file và cách chia module có thể điều chỉnh khi triển khai, không tạo sẵn thư mục rỗng chỉ để giống sơ đồ.
+
+Ưu tiên tổ chức theo **nghiệp vụ** (domain-first), dùng hàm và object thông thường. Mượn ngôn ngữ và ranh giới của DDD để code dễ hiểu, không áp đặt đầy đủ chiến thuật DDD, class, kế thừa hay framework DI. SOLID là công cụ để giảm phụ thuộc và làm code dễ thay đổi, không phải lý do tạo thêm tầng.
+
+## Nguyên tắc chính
+
+1. **Nghiệp vụ trước kỹ thuật:** code về node, reading, cảnh báo và tài khoản được tìm thấy theo tính năng; không gom toàn bộ controller/service/repository của hệ thống vào ba thư mục lớn.
+2. **Elysia thuần ở ranh giới HTTP:** dùng plugin, route, schema, lifecycle và context của Elysia; không bọc Elysia trong controller framework tự viết. Elysia dùng `new Elysia()` để khởi tạo plugin là bình thường, không mâu thuẫn với việc tránh OOP hóa nghiệp vụ.
+3. **Hàm thuần khi phù hợp:** rule tính cảnh báo nhận input và trả output; không query DB, publish MQTT hoặc đọc biến môi trường trong rule. Không cố biến I/O thành hàm thuần.
+4. **Interface cho hợp đồng có ý nghĩa:** ưu tiên `interface` cho object shape và dependency/port; dùng `type` cho union, intersection, mapped/inferred type. Không tạo interface cho từng hàm hoặc mọi repository chỉ để đủ mẫu.
+5. **Dependency tường minh:** truyền dependency vào factory function hoặc composition root; không cần container DI, decorator, class/service base hay singleton ẩn. Không đưa đối tượng DB/Elysia vào domain rule.
+6. **Một nguồn sự thật cho validation:** dùng cơ chế schema tương thích Elysia ở HTTP và validate MQTT riêng tại ranh giới. Tận dụng type inference khi có thể; tránh khai báo hai schema giống hệt nhau rồi để chúng lệch. Contract HTTP và MQTT khác nhau thì không ép dùng chung.
+7. **Tách theo nhu cầu:** route mỏng xử lý giao thức; use case điều phối nghiệp vụ và I/O; adapter thực hiện DB/MQTT/WebSocket. Một hàm đơn giản có thể nằm cùng file, không bắt buộc mỗi khái niệm một file.
+
+## Ngôn ngữ nghiệp vụ và ranh giới
+
+| Module | Trách nhiệm | Không chịu trách nhiệm |
+|---|---|---|
+| `auth` | Đăng nhập, session, quyền và quản lý tài khoản theo chính sách đã chốt | Cấp quyền MQTT trực tiếp nếu chưa có quy trình vận hành |
+| `nodes` | Danh tính node, đăng ký, trạng thái và cấu hình/ngưỡng | Tự điều khiển phần cứng thay firmware |
+| `readings` | Ingest telemetry hợp lệ, đọc latest/lịch sử | Xem bản tin QoS 0 là chắc chắn không mất |
+| `alerts` | Rule, vòng đời, chống trùng và xác nhận cảnh báo | Coi ack của người dùng là nguy hiểm đã hết |
+| `commands` | Kiểm tra quyền/lệnh, lưu audit và publish MQTT | Coi publish thành công là node đã thực thi |
+
+Các module là **ranh giới code thực dụng**, chưa khẳng định từng module là bounded context độc lập. `thresholds` có thể nằm trong `nodes` ở giai đoạn đầu. Tách riêng khi thật sự phức tạp. Định nghĩa khái niệm dùng chung trong domain phù hợp; tránh tạo `shared` chứa toàn bộ logic.
+
+## Cấu trúc gợi ý
+
+```text
+backend-iot/
+├── src/
+│   ├── index.ts                  # khởi động, xử lý shutdown
+│   ├── app.ts                    # composition root: nối plugin và dependency
+│   ├── config.ts                 # đọc và validate cấu hình khi khởi động
+│   ├── modules/
+│   │   ├── auth/                 # session, account, quyền
+│   │   ├── nodes/
+│   │   ├── readings/
+│   │   │   ├── readings.routes.ts
+│   │   │   ├── ingest-reading.ts
+│   │   │   └── readings.repository.ts
+│   │   ├── alerts/
+│   │   │   ├── alert-rules.ts    # nghiệp vụ thuần
+│   │   │   └── alerts.repository.ts
+│   │   └── commands/
+│   ├── infrastructure/
+│   │   ├── db/                   # kết nối Drizzle, schema và migration
+│   │   ├── mqtt/                 # kết nối, subscribe, parse topic, dispatch
+│   │   ├── logging/              # structured logging và context
+│   │   └── websocket/            # xác thực kết nối, gửi theo quyền
+│   └── shared/                   # chỉ đặt code thật sự dùng chung
+├── test/
+│   ├── unit/                     # test theo module, tách khỏi src
+│   ├── integration/              # DB/broker cô lập khi cần
+│   └── e2e/
+├── package.json
+└── Dockerfile
+```
+
+Đây là ví dụ định hướng, không bắt buộc tạo tất cả file hay thư mục rỗng. Mọi test đặt dưới `test/`, không đặt cạnh source; coverage unit phải lớn hơn 85% cho cả lines và functions theo `IoT/AGENTS.md`. Khi một file lớn, tách theo use case hoặc theo domain rule/I/O. Không đặt mọi logic vào `utils.ts` hay `shared/`. Repository nằm cạnh module để dễ tìm; hạ tầng DB chung chỉ quản lý kết nối/schema, không được import ngược vào domain rule. Một module khác nên dùng hàm/use case hoặc contract công khai của module thay vì truy cập trực tiếp file nội bộ; không dựng package/public API phức tạp khi chưa cần.
+
+## Hướng phụ thuộc
+
+```text
+HTTP route / MQTT handler / WebSocket
+                ↓
+        Use case / hàm điều phối
+           ↓             ↓
+     Domain rule     Port (interface khi cần)
+                           ↑
+                    Adapter Drizzle / MQTT
+```
+
+- Route và handler làm việc với giao thức: validate, xác thực, phân quyền, chuyển lỗi sang response/event. Không nhét SQL hay toàn bộ rule vào route.
+- Use case điều phối các bước và transaction; phụ thuộc các thao tác cần thiết thay vì chi tiết HTTP.
+- Domain rule là hàm/kiểu không phụ thuộc Elysia, MQTT, Drizzle hay environment.
+- Adapter hiện thực I/O; composition root tạo và nối dependency thực tế.
+- Không import từ adapter lên domain; không truy cập bảng nội bộ module khác một cách tùy tiện. Nếu transaction phải cập nhật nhiều bảng/module, định nghĩa ranh giới transaction và thao tác cần thiết rõ ràng tại use case; không giả định nhiều lời gọi repository tự động atomic.
+
+## Ví dụ rule thuần
+
+Ví dụ minh họa cách viết, **không phải toàn bộ rule sản phẩm**. Ngưỡng, hysteresis cho nhiệt/khí, MQ-2 warm-up, độ tin cậy sensor và thứ tự xử lý event/telemetry cần theo [quy tắc cảnh báo](07-canh-bao.md) và contract firmware đã thống nhất.
+
+```ts
+// modules/alerts/alert-rules.ts
+export interface TemperatureRuleInput {
+  temperature: number;
+  tempAlarm: number;
+}
+
+export type TemperatureCondition = 'normal' | 'high';
+
+export function evaluateTemperature(
+  input: TemperatureRuleInput,
+): TemperatureCondition {
+  return input.temperature > input.tempAlarm ? 'high' : 'normal';
+}
+```
+
+Hàm trả về **điều kiện tức thời**, không tự tạo hoặc resolve alert, không suy ra rằng sensor hợp lệ. Rule đầy đủ có thể cần trạng thái cũ để áp dụng hysteresis. Validate số hữu hạn và quyền tin cậy dữ liệu trước khi gọi.
+
+## Ví dụ dependency bằng interface và function
+
+Ví dụ rút gọn dưới đây minh họa hướng phụ thuộc, không phải implementation ingest hoàn chỉnh; chưa gồm transaction, cập nhật node, rule/cảnh báo và WebSocket sau commit.
+
+```ts
+// modules/readings/ingest-reading.ts
+export interface ReadingInput {
+  nodeId: string;
+  temperature: number;
+  receivedAt: Date;
+}
+
+export interface IngestReadingDependencies {
+  nodeExists: (nodeId: string) => Promise<boolean>;
+  saveReading: (reading: ReadingInput) => Promise<void>;
+}
+
+export function createIngestReading(deps: IngestReadingDependencies) {
+  return async function ingestReading(reading: ReadingInput): Promise<void> {
+    if (!(await deps.nodeExists(reading.nodeId))) return;
+    await deps.saveReading(reading);
+  };
+}
+```
+
+Adapter Drizzle thực hiện hai hàm trên; composition root truyền chúng vào. Với implementation thực, phải kiểm tra node đang hoạt động và toàn bộ contract telemetry; cân nhắc race giữa kiểm tra node và insert bằng FK/transaction phù hợp. Không phát WebSocket trước khi transaction lưu thành công. Nếu chỉ một hàm dùng dependency, truyền object trực tiếp cũng được; không bắt buộc factory.
+
+Ví dụ Elysia kết nối use case tại ranh giới (schema, auth và mapping lỗi chỉ là khung minh họa; endpoint thực phải có đầy đủ các phần đó):
+
+```ts
+import { Elysia } from 'elysia';
+
+interface NodesApiDependencies {
+  listNodes: () => Promise<unknown[]>;
+}
+
+export function createNodesRoutes(deps: NodesApiDependencies) {
+  return new Elysia({ name: 'nodes-routes' })
+    .get('/api/nodes', () => deps.listNodes());
+}
+```
+
+Không đưa ví dụ này vào production nguyên trạng: route thật bắt buộc session và lọc quyền theo user, validation/response schema theo hợp đồng [REST API](05-api.md). Plugin Elysia có thể thay đổi cách wiring theo phiên bản thực tế; kiểm tra type/runtime khi cài package. WebSocket dùng Bun native như kiến trúc đã chọn, không thay bằng Socket.IO hay framework khác.
+
+## SOLID áp dụng vừa đủ
+
+- **S — Single responsibility:** hàm tính rule không gửi MQTT; route không tự viết toàn bộ SQL và cảnh báo. Nhóm các thao tác cùng mục đích trong module, không tách một file cho mỗi dòng.
+- **O — Open/closed:** thêm rule hoặc adapter khi nhu cầu thực sự xuất hiện. Với vài loại cảnh báo, `switch` rõ ràng thường đủ; không dựng plugin registry cho tương lai giả định.
+- **L — Liskov:** nếu có nhiều implementation của một interface, mọi implementation phải giữ cùng contract, lỗi và bảo đảm dữ liệu; TypeScript kiểm tra kiểu không đủ chứng minh hành vi.
+- **I — Interface segregation:** dependency chỉ gồm những hàm use case cần, không ép module phụ thuộc một `SystemRepository` khổng lồ. Có thể dùng object shape trực tiếp nếu interface riêng không tăng rõ ràng.
+- **D — Dependency inversion:** domain/use case không phụ thuộc chi tiết Elysia/Drizzle/MQTT; composition root nối adapter cụ thể. Không cần đảo mọi dependency thuần túy, ví dụ một hàm format nội bộ ổn định.
+
+## Quy ước code và lỗi
+
+- Tên theo nghiệp vụ, ví dụ `evaluateTemperature`, `acknowledgeAlert`, `publishCommand`; phân biệt `receivedAt` với thời điểm đo và `published` với `executed`.
+- Dùng `async/await` tại I/O; không nuốt lỗi. Log có cấu trúc và context cần thiết, không log mật khẩu, cookie, token hay bí mật MQTT; response lỗi theo contract thống nhất. Xem [logging](10-logging.md) về request ID, bảo mật và kiểm soát lưu lượng.
+- Parse/validate dữ liệu từ HTTP, MQTT và cấu hình môi trường; TypeScript type không kiểm tra runtime. Không tin dữ liệu client để xác định quyền.
+- Ưu tiên union `type` cho trạng thái hữu hạn; không dùng `enum` hoặc class chỉ vì thói quen. Không dùng `any` để bỏ qua kiểm tra; thu hẹp `unknown` khi xử lý input.
+- Chọn một kiểu đặt tên nhất quán giữa code và database, map rõ ở adapter khi contract bên ngoài dùng `snake_case`. Thời gian và khoảng truy vấn theo [database](04-database.md).
+- Không phát WebSocket hoặc publish MQTT như thể là một phần transaction PostgreSQL. Xác định rõ xử lý lỗi và thứ tự ghi/publish; chưa có transactional outbox thì không hứa atomic hoặc exactly-once. MQTT QoS 1 có thể trùng lặp.
+- Không tạo generic base repository, entity class có getter/setter, CQRS/event bus, mapper hoặc interface `IService` chỉ cho đủ mẫu. Dùng khi có vấn đề cụ thể và lợi ích rõ.
+
+## Kiểm thử và tiêu chí review
+
+- Unit test bằng Bun test cho hàm thuần: biên `>` so với `=`, hysteresis, khôi phục, MQ-2 warm-up và lỗi cảm biến theo rule đã chốt. Dùng input/output cụ thể, không mock DB cho rule thuần.
+- Test use case bằng fake dependency nhỏ: node lạ, lỗi lưu, thứ tự sau commit và chống trùng; fake không thay thế test transaction/race thực.
+- Integration test với PostgreSQL/Mosquitto thật trong môi trường test: migration, constraint, transaction, reconnect, ingest và publish. Không dùng dữ liệu production; kiểm tra session, CSRF, quyền từng node và handshake WebSocket.
+- Luồng E2E với node mock: MQTT → DB → WebSocket/REST; command chỉ xác nhận được publish, còn thực thi cần telemetry hoặc ack theo contract. Kiểm tra reconnect và khoảng trống dữ liệu.
+- Review hỏi: code nằm đúng module chưa? Validation ở biên chưa? Domain có phụ thuộc hạ tầng không? Lỗi I/O, cạnh tranh và quyền đã được xét chưa? Abstraction mới giải quyết vấn đề nào? Tên và test có phản ánh đúng hành vi không?
+
+Không bắt đầu bằng cách scaffold toàn bộ sơ đồ. Ưu tiên triển khai từng lát cắt có giá trị: config/kết nối → node đăng ký và ingest → lưu/đọc → auth → alert → realtime/command, đồng bộ tiến độ và contract với nhóm.
