@@ -1,6 +1,6 @@
 # 08. Vận hành và kiểm thử
 
-> **Trạng thái:** kế hoạch và hợp đồng triển khai đề xuất, không phải mô tả hệ thống đã chạy. Backend hiện mới khởi tạo; Compose, schema, broker, firmware và Android cần được triển khai/kiểm chứng. Các điểm **chưa chốt** không được coi là cam kết đã có.
+> **Trạng thái:** kế hoạch và hợp đồng triển khai, không phải mô tả deployment đang chạy. Backend có các lát cắt đã được phát triển và hiện đang triển khai DB alert humidity; Compose, schema/migration, broker, firmware và Android vẫn cần kiểm chứng theo đúng phạm vi từng phần. Các điểm **chưa chốt** không được coi là cam kết đã có.
 
 ## 1. Quy mô và hợp đồng Compose
 
@@ -30,6 +30,8 @@ Backup PostgreSQL nhất quán, lưu bản mã hóa ngoài máy/volume đang ch�
 
 ## 4. Kế hoạch kiểm thử
 
+Kiểm tra backend từ `backend-iot/` bằng `bun run test`, `bun run typecheck`, `bun run lint` (Oxlint, `.oxlintrc.json`) và `bun run fmt:check` (Oxfmt, `.oxfmtrc.json`). Báo cả warning lint và giới hạn coverage; `bun run fmt` và `bun run lint:fix` có thể ghi file. Oxfmt không đọc `.oxfmt.toml`.
+
 Chạy từ unit/integration đến end-to-end trên Compose, simulator rồi hai node thật; ghi phiên bản, cấu hình, thời gian và bằng chứng. Không đánh dấu đạt chỉ vì service khởi động hoặc nhận một bản tin. Đo độ trễ và tỷ lệ mất trên mạng thực tế; mục tiêu định lượng và ngưỡng chấp nhận **chưa chốt**.
 
 | Kịch bản | Kết quả cần kiểm tra |
@@ -51,9 +53,9 @@ Kiểm thử phần cứng an toàn: dùng dữ liệu giả hoặc nguồn tín
 
 ## 5. Quy trình vận hành và roadmap
 
-1. **Chốt hợp đồng:** schema MQTT/event, đơn vị gas, warmup, ngưỡng hồi phục, offline và race theo `07-canh-bao.md`; chốt auth, TLS/ACL, API/WebSocket, Compose và chính sách quạt khi khói.
+1. **Chốt hợp đồng còn lại:** schema MQTT/event, đơn vị gas, warmup, ngưỡng hồi phục gas/nhiệt độ, offline, race và các nội dung chưa chốt trong `07-canh-bao.md`; chốt auth, TLS/ACL, API/WebSocket, Compose và chính sách quạt khi khói. Rule humidity phía backend đã chốt riêng.
 2. **Dựng nền:** cấu hình Compose, volumes/secrets, migration, broker ACL/TLS và healthcheck; kiểm thử kết nối, từ chối truy cập và backup/restore.
-3. **Tích hợp:** backend nhận/validate/lưu, đánh giá rule idempotent, API và WebSocket; simulator kiểm thử biên, trùng, mất mạng và restart. App đồng bộ lại qua API.
+3. **Tích hợp:** backend đang triển khai lát cắt DB cho rule humidity đã chốt (`sensor_ok=true`, mở `>80%`, hồi phục `<70%`) cùng transaction với reading. Đây chưa phải API/WebSocket hay deployment hoàn tất. Các alert khác, API/realtime và kiểm thử end-to-end với simulator cần làm sau khi contract tương ứng được chốt.
 4. **Thực nghiệm:** hai node thật chạy các kịch bản an toàn; hiệu chuẩn, ghi kết quả, đo độ trễ và vận hành liên tục theo tiêu chí nhóm thống nhất; sau đó thử tải 5–10 node kết hợp simulator.
 5. **Trước sử dụng:** xử lý các kịch bản thất bại, diễn tập phục hồi, chốt người trực, cảnh báo hạ tầng, dung lượng và quy trình phản ứng sự cố. Push khi app đóng chỉ đưa vào roadmap sau khi chọn giải pháp và đánh giá quyền riêng tư/độ tin cậy.
 

@@ -23,6 +23,7 @@ Bộ tài liệu thiết kế dành cho Nguyên và các thành viên tích hợ
 - Tổng 5–10 node, trong đó 2 node thật và các node còn lại giả lập; triển khai Docker Compose.
 - Đọc/gửi dữ liệu khoảng 5–10 giây, cấu hình bằng hằng số; không tạo tầng xử lý realtime phức tạp.
 - Backend tự đánh giá rule từ telemetry và nhận event firmware; bỏ Zalo, cảnh báo qua ứng dụng Android.
+- Đã chốt rule cảnh báo độ ẩm phía backend: chỉ đánh giá khi `sensor_ok=true`, mở khi `humidity > 80%`, hồi phục khi `< 70%`; backend đang triển khai lưu alert cùng transaction với reading. Đây chưa phải tính năng đã hoàn tất hoặc triển khai.
 - Giữ toàn bộ lịch sử, truy vấn theo khoảng thời gian như 1, 7, 30 ngày.
 - Tổ chức code thiên về DDD thực dụng, interface và functional TypeScript; dùng Elysia thuần, áp dụng SOLID không OOP hóa.
 - Logging có cấu trúc, ưu tiên thông tin hữu ích, request ID/correlation và hạn chế log dư thừa; Pino là lựa chọn đề xuất cần kiểm chứng trên Bun.
@@ -31,7 +32,7 @@ Bộ tài liệu thiết kế dành cho Nguyên và các thành viên tích hợ
 
 - Contract mới thay Node.js/Express, JWT, Socket.IO, Zalo và chính sách giữ 30 ngày trong tài liệu gốc. Thống nhất với PM, frontend, firmware và Android.
 - Hằng số chu kỳ 5–10 giây có thay thế hay chỉ là mặc định cho `interval_s` trong config MQTT? Trong khi chưa thống nhất, không tự nhận là đã hỗ trợ thay đổi từ dashboard.
-- Payload cụ thể của `status` và `event`, quy tắc thời gian làm nóng MQ-2, ngưỡng hồi phục và cách chống cảnh báo trùng.
+- Payload cụ thể của `status` và `event`, quy tắc thời gian làm nóng MQ-2, ngưỡng hồi phục gas/nhiệt độ, xác nhận firmware có dùng cùng rule humidity hay không, và API/quyền cho alert.
 - Tài khoản con được xem/điều khiển những node nào; quyền đăng ký node và cấp tài khoản MQTT là hai việc khác nhau.
 - Android nhận cảnh báo khi ứng dụng đóng hay chỉ khi đang kết nối? WebSocket đơn thuần không đảm bảo thông báo nền; nếu cần phải chọn giải pháp push riêng.
 - Lưu không thời hạn cần ước tính dung lượng, giám sát và sao lưu; truy vấn `from`/`to` và phân trang không thay thế chiến lược vận hành.
