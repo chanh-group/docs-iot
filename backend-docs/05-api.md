@@ -2,7 +2,7 @@
 
 ## Phạm vi và trạng thái
 
-Đây là tài liệu thiết kế, **không phải mô tả tính năng đã triển khai**: `backend-iot/index.ts` hiện chỉ là chương trình Bun mẫu. Các đường dẫn trong bảng hợp đồng cũ lấy từ kế hoạch trong `IoT - Triển khai.docx`; phương thức, tham số và ý nghĩa cơ bản được giữ làm điểm xuất phát. Payload, mã trạng thái, quyền chi tiết và các endpoint bổ sung bên dưới là **đề xuất chưa chốt**, cần backend, web, Android và firmware thống nhất trước khi triển khai. Không tự coi ví dụ là hợp đồng đã ổn định.
+Đây là tài liệu thiết kế, **không phải mô tả tính năng đã triển khai**: `backend-iot/index.ts` hiện chỉ là chương trình Bun mẫu. Các đường dẫn trong bảng hợp đồng cũ lấy từ kế hoạch trong `IoT - Triển khai.docx`; phương thức, tham số và ý nghĩa cơ bản được giữ làm điểm xuất phát. Hợp đồng API danh sách và ACK alert bên dưới đã được duyệt ở mức thiết kế; các payload, mã trạng thái, quyền và endpoint khác vẫn là đề xuất/chưa chốt nếu không ghi rõ. Không coi tài liệu này là bằng chứng endpoint đã tồn tại hoặc đã deploy.
 
 Định hướng mới thay thế kế hoạch cũ ở các điểm: Bun + Elysia, Drizzle + PostgreSQL; session truyền thống thay JWT; Bun native WebSocket thay Socket.IO; web và Android là client; cảnh báo trên Android thay Zalo; giữ lịch sử không giới hạn thời gian theo yêu cầu. Mô hình một admin tạo tài khoản con và node, không có đăng ký công khai. Quy mô dự kiến 5–10 node, mỗi node gửi khoảng 5–10 giây/lần qua MQTT; REST không phải giao thức telemetry của node.
 
@@ -14,8 +14,8 @@
 | `GET /api/nodes` | Danh sách node, trạng thái và số liệu mới nhất | Chỉ trả node được phép xem. |
 | `GET /api/nodes/:id/latest` | Số liệu mới nhất | Quy ước khi chưa có dữ liệu cần chốt. |
 | `GET /api/nodes/:id/readings?from=&to=&interval=` | Lịch sử, có thể gom theo khoảng | Cần phân trang; `interval` và cách tổng hợp chưa chốt. |
-| `GET /api/alerts?node_id=&status=&from=&to=` | Danh sách cảnh báo | Chỉ trả cảnh báo của node được phép xem; nên phân trang. |
-| `PATCH /api/alerts/:id/ack` | Xác nhận cảnh báo | Ack chỉ ghi nhận đã xem/tiếp nhận, không tự chứng minh nguy hiểm đã hết. |
+| `GET /api/alerts?node_id=&status=&from=&to=&limit=&cursor=` | Danh sách cảnh báo | Slice đầu đã duyệt: chỉ admin; filter và keyset pagination theo pattern readings. User-scoped access là thiết kế tương lai, chưa triển khai. |
+| `PATCH /api/alerts/:id/ack` | Xác nhận cảnh báo | Slice đầu đã duyệt: chỉ admin; `open` → `ack`; lặp lại thành công và giữ actor/thời điểm ACK đầu tiên; `resolved` trả `409`. Không phát realtime. |
 | `GET /api/nodes/:id/thresholds` | Xem ngưỡng | Theo quyền node. |
 | `PUT /api/nodes/:id/thresholds` | Cập nhật ngưỡng và publish config | Kiểm tra giá trị; lưu server không chứng minh node đã áp dụng. |
 | `POST /api/nodes/:id/command` | Gửi lệnh quạt/buzzer | Publish MQTT không xác nhận tác động vật lý. |
@@ -25,7 +25,7 @@ Các route bổ sung **đề xuất, chưa chốt**: `POST /api/users`, `POST /a
 
 ## Xác thực, quyền và lỗi
 
-Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, Android và WebSocket xem [06-auth-websocket.md](06-auth-websocket.md). Đề xuất `admin` quản lý tài khoản con, node, quyền truy cập, ngưỡng và lệnh; `user` chỉ xem node được cấp và cảnh báo liên quan. Quyền ack, đổi ngưỡng và điều khiển của tài khoản con **chưa chốt**; mặc định từ chối cho đến khi có chính sách cụ thể. Kiểm tra quyền trên server cho từng node, alert và mỗi thao tác, không dựa vào việc ẩn nút trên UI. Quy tắc cấp quyền node cho `user` chưa chốt.
+Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, Android và WebSocket xem [06-auth-websocket.md](06-auth-websocket.md). Slice alert đầu tiên chỉ cho `admin` gọi cả `GET /api/alerts` lẫn `PATCH /api/alerts/:id/ack`; chưa có quyền truy cập alert cho role `user` trong slice này. Role `user`, việc gán node và user-scoped access tới node/alert là thiết kế tương lai, chưa triển khai. Quyền đổi ngưỡng và điều khiển của tài khoản con **chưa chốt**; mặc định từ chối cho đến khi có chính sách cụ thể. Kiểm tra quyền trên server cho từng node, alert và mỗi thao tác, không dựa vào việc ẩn nút trên UI.
 
 Đề xuất lỗi nhất quán theo định dạng cũ:
 
@@ -35,9 +35,9 @@ Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, An
 
 Đề xuất `400` cho dữ liệu/tham số sai, `401` khi chưa đăng nhập hoặc session hết hạn, `403` khi không đủ quyền hay CSRF không hợp lệ, `404` khi tài nguyên không tồn tại hoặc không muốn tiết lộ tài nguyên ngoài quyền, `409` khi xung đột, `429` khi vượt giới hạn và `500` cho lỗi nội bộ; mã chi tiết và chính sách `403`/`404` cần chốt. Không trả stack trace, mật khẩu, session ID hay thông tin MQTT trong lỗi hoặc log.
 
-## Ví dụ hợp đồng đề xuất — chưa chốt
+## Ví dụ hợp đồng thiết kế
 
-Các ví dụ JSON dưới đây minh họa một phương án, không khẳng định server đã hỗ trợ. Thời gian dùng ISO 8601 UTC. `id` và cách biểu diễn số liệu cần thống nhất với schema thực tế.
+Các ví dụ JSON dưới đây không khẳng định server đã hỗ trợ. Hành vi API alert trong phần tương ứng đã được duyệt; ví dụ và các hợp đồng khác vẫn cần thống nhất chi tiết với schema thực tế. Thời gian dùng ISO 8601 UTC.
 
 ### Đăng nhập và danh sách node
 
@@ -73,13 +73,17 @@ Không tự xóa hoặc tổng hợp thay thế dữ liệu thô theo chính sá
 
 ### Cảnh báo, ngưỡng và lệnh
 
-`PATCH /api/alerts/a1/ack` đề xuất trả:
+Hợp đồng thiết kế đã được duyệt; đây vẫn là tài liệu thiết kế, không khẳng định API đã triển khai.
+
+Trong slice đầu, `GET /api/alerts` chỉ dành cho `admin`. Endpoint hỗ trợ các filter tùy chọn `node_id`, `status`, `from`, `to`, cùng `limit` và opaque `cursor`. Dùng khoảng thời gian `[from, to)`, thứ tự `created_at DESC, id DESC`, cursor keyset theo cùng pattern như [lịch sử readings](#lịch-sử-không-giới-hạn-thời-gian). Cursor phải gắn với filter và thứ tự; giới hạn trang có mặc định/trần phía server. Trả `items` và `next_cursor` (null khi hết trang), không tải toàn bộ lịch sử trong một response. Truy cập alert theo phân quyền node của `user` là thiết kế tương lai, chưa triển khai.
+
+Trong slice đầu, `PATCH /api/alerts/a1/ack` chỉ dành cho `admin`, không nhận body. Chỉ trạng thái `open` chuyển sang `ack`; thành công trả bản ghi ACK, ví dụ:
 
 ```json
 {"id":"a1","node_id":"kho_A_01","status":"ack","acknowledged_by":"u1","acknowledged_at":"2026-12-03T08:01:00Z"}
 ```
 
-Cần chốt trạng thái, hành vi ack lặp, ai được ack và cách chuyển `resolved`. `PUT /api/nodes/kho_A_01/thresholds` ví dụ toàn bộ cấu hình:
+ACK lặp trên alert đã `ack` trả thành công với cùng `acknowledged_by` và `acknowledged_at` của lần ACK đầu, không ghi đè actor/thời điểm. ACK alert `resolved` trả `409 Conflict`; alert không tồn tại hoặc không được phép truy cập theo chính sách lỗi chung. Ghi nhận ACK không chứng minh nguy hiểm đã hết. Các API alert không phát cập nhật realtime/WebSocket; client đọc danh sách bằng REST và tự tải lại khi cần. `PUT /api/nodes/kho_A_01/thresholds` ví dụ toàn bộ cấu hình:
 
 ```json
 {"hum_on":80,"hum_off":70,"temp_alarm":45,"gas_alarm":1500,"interval_s":10}

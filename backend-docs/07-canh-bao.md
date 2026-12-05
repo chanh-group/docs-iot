@@ -4,7 +4,7 @@
 
 ## 1. Phạm vi và trách nhiệm
 
-Hệ thống dự kiến có 5–10 node, trong đó 2 node thật; telemetry mỗi 5–10 giây. Firmware điều khiển quạt và buzzer tại chỗ ngay cả khi mất mạng. Backend Bun/Elysia nhận MQTT qua Mosquitto, lưu PostgreSQL bằng Drizzle, đánh giá quy tắc và phát thay đổi cho app Android qua WebSocket khi app đang chạy và kết nối. App đóng: push **chưa chốt**, không cam kết thông báo nền hay giao hàng. App phải tải lại trạng thái/lịch sử từ API sau kết nối lại. Không dùng Zalo.
+Hệ thống dự kiến có 5–10 node, trong đó 2 node thật; telemetry mỗi 5–10 giây. Firmware điều khiển quạt và buzzer tại chỗ ngay cả khi mất mạng. Backend Bun/Elysia nhận MQTT qua Mosquitto, lưu PostgreSQL bằng Drizzle, đánh giá quy tắc và có thể phát thay đổi hệ thống cho app Android qua WebSocket khi app đang chạy và kết nối. Riêng danh sách và ACK alert chỉ qua REST, không có cập nhật realtime/WebSocket; client tải lại danh sách khi cần. App đóng: push **chưa chốt**, không cam kết thông báo nền hay giao hàng. App phải tải lại trạng thái/lịch sử từ API sau kết nối lại. Không dùng Zalo.
 
 Backend không phải lớp bảo vệ thời gian thực và WebSocket không thay thế buzzer tại chỗ. Không suy ra lệnh quạt từ một cảnh báo backend.
 
@@ -42,7 +42,7 @@ Chống spam: chỉ phát thông báo khi mở, ack, resolve hoặc thay đổi 
 - `ack`: người dùng đã xác nhận đã thấy, không có nghĩa là đã xử lý hay điều kiện đã hết. Lưu người xác nhận và thời điểm.
 - `resolved`: điều kiện hồi phục đã được xác nhận theo quy tắc. Có thể chuyển từ `open` hoặc `ack`; lưu thời điểm và lý do. Điều kiện lỗi/mất dữ liệu không tự resolve.
 
-Ack và resolve phải kiểm tra trạng thái hiện tại trong transaction/cập nhật có điều kiện: ack chỉ áp dụng cho `open`, không đưa `resolved` trở lại `ack`; yêu cầu lặp trả kết quả idempotent hoặc xung đột theo API **chưa chốt**. Quyền ack, mở lại thủ công và biểu diễn lịch sử chuyển trạng thái **chưa chốt**. Đồng bộ trạng thái với client sau commit; WebSocket có thể mất/nhận trùng, client tải lại API và loại trùng theo ID/phiên bản. Bảo đảm phát sau crash giữa commit và gửi, chẳng hạn outbox, **chưa chốt**; không cam kết giao ít nhất một lần nếu chưa triển khai.
+Hợp đồng thiết kế slice đầu API alert đã được duyệt: cả danh sách và ACK chỉ dành cho admin; user-scoped alert access là thiết kế tương lai, chưa triển khai. ACK chỉ chuyển `open` → `ack`. ACK lặp trên alert `ack` thành công idempotent và giữ actor/thời điểm ACK đầu tiên; ACK alert `resolved` trả `409 Conflict`. ACK và resolve vẫn phải kiểm tra trạng thái hiện tại trong transaction/cập nhật có điều kiện, không đưa `resolved` trở lại `ack`. Không phát ACK/alert list updates realtime qua WebSocket; client lấy danh sách qua REST và tải lại khi cần. Việc mở lại thủ công và biểu diễn lịch sử chuyển trạng thái **chưa chốt**. Hợp đồng này là thiết kế, không chứng minh API hay cơ chế DB đã được triển khai.
 
 ## 5. Offline, thứ tự và khởi động lại
 
