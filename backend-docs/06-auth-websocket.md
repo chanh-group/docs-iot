@@ -2,7 +2,7 @@
 
 ## Trạng thái thiết kế
 
-Tài liệu này là **đề xuất chưa chốt, chưa khẳng định đã triển khai**. Backend trong repo hiện chỉ là chương trình Bun mẫu. Kế hoạch Word cũ dùng JWT, Socket.IO và Zalo; định hướng hiện tại là session phía server, Bun native WebSocket và cảnh báo Android, không dùng Zalo. Xem [05-api.md](05-api.md) cho danh sách REST và ranh giới quyền. Không có đăng ký công khai: một admin tạo tài khoản con và node; cách bootstrap admin ban đầu phải được chốt và bảo vệ, không hardcode thông tin mặc định.
+Các phần Android native, Bun native WebSocket và push trong tài liệu này là **đề xuất chưa chốt**, không khẳng định đã triển khai. Lát cắt admin browser auth đã implement được mô tả riêng bên dưới; freshness REST và các API khác xem [05-api.md](05-api.md). Kế hoạch Word cũ dùng JWT, Socket.IO và Zalo; định hướng hiện tại là session phía server, Bun native WebSocket và cảnh báo Android, không dùng Zalo. Xem [05-api.md](05-api.md) cho danh sách REST và ranh giới quyền. Không có đăng ký công khai: một admin tạo tài khoản con và node; cách bootstrap admin ban đầu phải được chốt và bảo vệ, không hardcode thông tin mặc định.
 
 ## Session truyền thống
 
@@ -35,14 +35,14 @@ Dùng giao thức WebSocket chuẩn qua `wss://`, không dùng Socket.IO client/
 
 ### Sự kiện server → client
 
-Các tên sự kiện cũ được giữ: `reading`, `node_status`, `alert`. Envelope, payload, đường dẫn và cơ chế lọc sau đây là **đề xuất chưa chốt**. Mỗi kết nối chỉ nhận sự kiện thuộc node mà user hiện được phép xem; lọc tại server trước khi gửi, không broadcast mọi node cho mọi client. Nếu sau này có subscription từ client, server vẫn phải kiểm tra quyền mỗi lần subscribe và khi quyền thay đổi.
+Các tên sự kiện cũ được giữ: `reading`, `node_status`, `alert`. Envelope, payload, đường dẫn và cơ chế lọc sau đây là **đề xuất chưa chốt**. Contract freshness cho dữ liệu node trả qua REST dùng field `freshness`: `no_telemetry` khi chưa có `lastSeenAt` (được ưu tiên kể cả khi subscription chưa sẵn sàng); nếu đã có telemetry nhưng backend chưa nhận SUBACK thành công cho subscription hiện tại thì là `unknown`; sau SUBACK, telemetry tuổi hơn 30 giây là `stale`, còn đúng 30 giây hoặc ít hơn là `fresh`. Reconnect/resubscribe, connection close hoặc offline là `unknown` cho đến SUBACK subscribe telemetry thành công. Chu kỳ telemetry là 10 giây bằng hằng số. Lát cắt freshness được implement trong thay đổi backend tương ứng và đã có unit/integration tests; điều này không khẳng định đã deploy. Các giá trị REST này không chốt event WebSocket, payload/status enum, thời điểm phát hay việc có phát status realtime hay không. Mỗi kết nối chỉ nhận sự kiện thuộc node mà user hiện được phép xem; lọc tại server trước khi gửi, không broadcast mọi node cho mọi client. Nếu sau này có subscription từ client, server vẫn phải kiểm tra quyền mỗi lần subscribe và khi quyền thay đổi.
 
 ```json
 {"type":"reading","data":{"node_id":"kho_A_01","temperature":32.5,"humidity":78.2,"gas":820,"created_at":"2026-12-03T08:00:00Z"}}
 ```
 
 ```json
-{"type":"node_status","data":{"node_id":"kho_A_01","status":"offline","last_seen":"2026-12-03T08:00:00Z"}}
+{"type":"node_status","data":{"node_id":"kho_A_01","status":"stale","last_seen":"2026-12-03T08:00:00Z"}}
 ```
 
 ```json

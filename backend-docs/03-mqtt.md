@@ -38,17 +38,15 @@ Ví dụ contract gốc:
 }
 ```
 
-`temperature` là °C, `humidity` là % độ ẩm không khí, `gas` là giá trị đo MQ-2 theo thang hiệu chuẩn của firmware, không mặc định là ppm. `fan`/`buzzer` trong ví dụ dùng 0 hoặc 1; `rssi` là dBm, `uptime` là giây. `mode` và `state` phải được hai bên thống nhất đầy đủ tập giá trị; ví dụ trên không định nghĩa toàn bộ enum. Không có `soil_humidity`.
+`temperature` là °C, `humidity` là % độ ẩm không khí, `gas` là giá trị đo MQ-2 theo thang hiệu chuẩn của firmware, không mặc định là ppm. Trong contract hiện tại, `sensor_ok` chỉ phản ánh DHT; nó không xác nhận MQ-2/gas hợp lệ hoặc đã hết warmup. Payload chưa có trường trạng thái warmup gas, nên backend không thể xác định đáng tin cậy mẫu gas nào nằm trong thời gian warmup chỉ từ contract này. `fan`/`buzzer` trong ví dụ dùng 0 hoặc 1; `rssi` là dBm, `uptime` là giây. `mode` và `state` phải được hai bên thống nhất đầy đủ tập giá trị; ví dụ trên không định nghĩa toàn bộ enum. Không có `soil_humidity`.
 
 Backend cần giới hạn kích thước payload, kiểm tra JSON, kiểu, giá trị hữu hạn và phạm vi hợp lý; đối chiếu `node_id` payload với segment topic và danh sách node đã đăng ký. Bản tin sai bị bỏ qua, ghi log có giới hạn, không ghi dữ liệu rác. **Chưa chốt** cách biểu diễn số đo khi cảm biến lỗi (`null`, giữ giá trị cũ hay cách khác): firmware và backend phải thống nhất trước khi áp dụng validation; không tự coi giá trị lỗi là số đo thật. Không ghi bí mật hoặc payload tùy ý vào log.
 
-Dự kiến 5–10 giây/lần, ví dụ mặc định 10 giây. Thời gian nhận phản ánh lúc server nhận chứ không nhất thiết lúc đo, đặc biệt khi reconnect hoặc gửi bù; contract chưa có timestamp hay ID mẫu nên không thể suy ra thứ tự đo chính xác hoặc khử trùng đáng tin cậy.
+Chu kỳ telemetry đã chốt là 10 giây, dùng hằng số; không phải giá trị có thể thay đổi qua `interval_s`/dashboard. Backend chỉ coi telemetry có thể quan sát sau khi nhận SUBACK thành công cho subscription telemetry. Khi chưa nhận SUBACK thành công, đang reconnect/resubscribe, connection close hoặc offline, freshness là `unknown`. Khi subscription đã được xác nhận và còn hiệu lực, quá 30 giây kể từ telemetry hợp lệ gần nhất theo thời gian nhận server là `stale`, không kết luận node offline; node chưa từng có telemetry hợp lệ là `no_telemetry`. Semantics freshness này được implement trong thay đổi backend tương ứng và đã có unit/integration tests. Đây không khẳng định thay đổi đã deploy. Thời gian nhận phản ánh lúc server nhận chứ không nhất thiết lúc đo, đặc biệt khi reconnect hoặc gửi bù; contract chưa có timestamp hay ID mẫu nên không thể suy ra thứ tự đo chính xác hoặc khử trùng đáng tin cậy.
 
 ## Status và event
 
-Kế hoạch gốc mô tả node publish `online` khi kết nối và đặt LWT `offline`, cả hai retained. **Chưa chốt contract payload**: chưa được giả định chắc chắn là chuỗi thuần hay JSON và chưa có schema event. Cần thống nhất định dạng, trường và các trường hợp chuyển trạng thái/lỗi với firmware trước khi triển khai parser. Event có thể bị giao trùng do QoS 1; không tự tạo nhiều cảnh báo cho cùng một chuyển trạng thái.
-
-LWT chỉ được broker phát hiện khi kết nối MQTT kết thúc bất thường hoặc timeout; không bảo đảm phát tức thì. Retained status có thể cũ khi backend khởi động lại hoặc broker/node gặp sự cố. Mất telemetry quá một khoảng cũng chỉ là dấu hiệu nghi ngờ offline; ngưỡng timeout và cách kết hợp status cần chốt, không coi status retained là bằng chứng node đang sống.
+Kế hoạch gốc mô tả node publish `online` khi kết nối và đặt LWT `offline`, cả hai retained; đây chưa phải quyết định contract mới. Payload `status`, cách dùng LWT, QoS/retain và cách hợp nhất với telemetry **chưa chốt**. Không dùng LWT/retained status làm căn cứ thay semantics telemetry đã chốt: chu kỳ 10 giây; chỉ quan sát sau SUBACK subscribe telemetry thành công; reconnect/resubscribe, connection close hoặc offline là `unknown`; sau SUBACK thành công, `stale` khi quá 30 giây không có telemetry hợp lệ; node chưa có telemetry là `no_telemetry`. `stale` không đồng nghĩa `offline`. Cần thống nhất payload, trường và event với firmware trước khi triển khai parser. Event có thể bị giao trùng do QoS 1; không tự tạo nhiều cảnh báo cho cùng một chuyển trạng thái.
 
 ## Lệnh và cấu hình
 
@@ -70,9 +68,9 @@ Ví dụ config gốc:
 
 Kiểm tra kiểu, miền giá trị an toàn và `hum_off < hum_on`; phạm vi nhiệt độ, gas, chu kỳ và chính sách giá trị biên cần nhóm firmware chốt theo phần cứng. Không publish config sai. Retained config được broker gửi lại khi node subscribe; khi cập nhật cần gửi **đầy đủ** cấu hình hợp lệ, tránh bản retained một phần ghi đè cấu hình hoàn chỉnh. Trạng thái publish không chứng minh firmware đã áp dụng/lưu config; muốn xác nhận cần mở rộng contract.
 
-### Điểm mâu thuẫn cần chốt: hằng số và config MQTT
+### Cấu hình MQTT và chu kỳ telemetry
 
-Yêu cầu hiện tại nói chu kỳ 5–10 giây cấu hình bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard rồi publish retained. Hai cách này không tự tương thích. Trong phạm vi hiện tại, coi chu kỳ thực tế là hằng số firmware khi build; ví dụ `interval_s: 10` chỉ mô tả contract gốc, **không hứa** thay đổi chu kỳ qua MQTT/dashboard. Cần chốt firmware có nhận các ngưỡng qua `config` hay toàn bộ là hằng số, giá trị ưu tiên khi retained config khác firmware, và có bỏ/giữ `interval_s` trong contract hay không. Không tự ý đổi contract hoặc hứa config có hiệu lực trước khi thống nhất.
+Yêu cầu hiện tại chốt chu kỳ telemetry 10 giây bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard rồi publish retained. Hai cách này không tự tương thích. Chu kỳ telemetry đã chốt là 10 giây bằng hằng số; `interval_s` không điều khiển chu kỳ qua MQTT/dashboard. Cần chốt firmware có nhận các ngưỡng qua `config` hay toàn bộ là hằng số, giá trị ưu tiên khi retained config khác firmware, và việc loại bỏ hay giữ `interval_s` trong payload tương thích cũ. Không tự ý đổi payload config hoặc hứa config có hiệu lực trước khi thống nhất.
 
 ## Vận hành và an toàn
 
@@ -82,6 +80,6 @@ Yêu cầu hiện tại nói chu kỳ 5–10 giây cấu hình bằng **hằng s
 
 ## Đối chiếu trước tích hợp
 
-1. Chốt payload `status`, `event`, các enum và biểu diễn lỗi cảm biến; thử với cả hai node thật và node giả.
-2. Chốt xung đột hằng số/config, miền giá trị, an toàn lệnh/mute và timeout; kiểm tra config retained sau reconnect.
+1. Chốt payload `status`/LWT, `event`, các enum và biểu diễn lỗi cảm biến; thử với cả hai node thật và node giả. Semantics `stale` không thay thế contract LWT.
+2. Chốt xung đột ngưỡng hằng số/config, miền giá trị, an toàn lệnh/mute và timeout; chu kỳ 10 giây đã là hằng số. Kiểm tra config retained sau reconnect.
 3. Thử topic sai, node lạ, JSON sai, LWT, reconnect, QoS giao trùng và DB lỗi; xác nhận UI không báo lệnh đã thực thi chỉ vì publish thành công.
