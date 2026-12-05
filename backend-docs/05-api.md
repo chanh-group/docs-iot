@@ -2,9 +2,9 @@
 
 ## Phạm vi và trạng thái
 
-Đây là tài liệu thiết kế, **không phải mô tả tính năng đã triển khai**: `backend-iot/index.ts` hiện chỉ là chương trình Bun mẫu. Các đường dẫn trong bảng hợp đồng cũ lấy từ kế hoạch trong `IoT - Triển khai.docx`; phương thức, tham số và ý nghĩa cơ bản được giữ làm điểm xuất phát. Hợp đồng API danh sách và ACK alert bên dưới đã được duyệt ở mức thiết kế; các payload, mã trạng thái, quyền và endpoint khác vẫn là đề xuất/chưa chốt nếu không ghi rõ. Không coi tài liệu này là bằng chứng endpoint đã tồn tại hoặc đã deploy.
+Tài liệu này phân biệt thiết kế với trạng thái code: freshness trong `GET /api/nodes` được implement trong thay đổi backend tương ứng và đã có unit/integration tests; mô tả này không khẳng định đã deploy. Các đường dẫn trong bảng hợp đồng cũ lấy từ kế hoạch trong `IoT - Triển khai.docx`; phương thức, tham số và ý nghĩa cơ bản được giữ làm điểm xuất phát. Hợp đồng API danh sách và ACK alert bên dưới đã được duyệt ở mức thiết kế; các payload, mã trạng thái, quyền và endpoint khác vẫn là đề xuất/chưa chốt nếu không ghi rõ. Phần được mô tả là đã implement bám code backend; không suy rộng trạng thái đó sang các hợp đồng thiết kế.
 
-Định hướng mới thay thế kế hoạch cũ ở các điểm: Bun + Elysia, Drizzle + PostgreSQL; session truyền thống thay JWT; Bun native WebSocket thay Socket.IO; web và Android là client; cảnh báo trên Android thay Zalo; giữ lịch sử không giới hạn thời gian theo yêu cầu. Mô hình một admin tạo tài khoản con và node, không có đăng ký công khai. Quy mô dự kiến 5–10 node, mỗi node gửi khoảng 5–10 giây/lần qua MQTT; REST không phải giao thức telemetry của node.
+Định hướng mới thay thế kế hoạch cũ ở các điểm: Bun + Elysia, Drizzle + PostgreSQL; session truyền thống thay JWT; Bun native WebSocket thay Socket.IO; web và Android là client; cảnh báo trên Android thay Zalo; giữ lịch sử không giới hạn thời gian theo yêu cầu. Mô hình một admin tạo tài khoản con và node, không có đăng ký công khai. Quy mô dự kiến 5–10 node, mỗi node gửi telemetry mỗi 10 giây qua MQTT; REST không phải giao thức telemetry của node.
 
 ## Hợp đồng cũ và hướng sử dụng
 
@@ -37,7 +37,7 @@ Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, An
 
 ## Ví dụ hợp đồng thiết kế
 
-Các ví dụ JSON dưới đây không khẳng định server đã hỗ trợ. Hành vi API alert trong phần tương ứng đã được duyệt; ví dụ và các hợp đồng khác vẫn cần thống nhất chi tiết với schema thực tế. Thời gian dùng ISO 8601 UTC.
+Các ví dụ JSON dưới đây minh họa contract: phần có nhãn đã implement bám payload code hiện tại; phần thiết kế vẫn cần xác nhận với schema thực tế. Hành vi API alert trong phần tương ứng đã được duyệt ở mức thiết kế. Thời gian dùng ISO 8601 UTC.
 
 ### Đăng nhập và danh sách node
 
@@ -53,20 +53,22 @@ Khi thành công, response đặt cookie session qua `Set-Cookie`; body đề xu
 {"user":{"id":"u1","username":"admin","role":"admin"}}
 ```
 
-`GET /api/nodes` có thể trả:
+`GET /api/nodes` được implement trong backend, yêu cầu session admin; chỉ liệt kê node đang active. Response gồm `items`, mỗi phần tử có `nodeId`, `name`, `location`, `isActive`, `lastSeenAt`, `latest` (object reading hoặc `null`) và `freshness`. Các trường reading dùng camelCase, `id` là string; ví dụ dưới đây bám theo DTO thực tế:
 
 ```json
-{"items":[{"id":"kho_A_01","name":"Kho A 01","status":"online","last_seen":"2026-12-03T08:00:00Z","latest":{"temperature":32.5,"humidity":78.2,"gas":820,"fan":0,"buzzer":0,"state":"NORMAL","created_at":"2026-12-03T08:00:00Z"}}]}
+{"items":[{"nodeId":"kho_A_01","name":null,"location":null,"isActive":true,"lastSeenAt":"2026-12-03T08:00:00.000Z","latest":{"id":"102","nodeId":"kho_A_01","temperature":32.5,"humidity":78.2,"gas":820,"fan":0,"buzzer":0,"mode":"auto","state":"NORMAL","sensorOk":true,"rssi":-61,"uptime":3600,"receivedAt":"2026-12-03T08:00:00.000000Z"},"freshness":"stale"}]}
 ```
+
+`freshness` nhận một trong `no_telemetry`, `unknown`, `fresh`, `stale`. `no_telemetry` khi chưa có `lastSeenAt` và được ưu tiên trước trạng thái kết nối; nếu đã có telemetry nhưng chưa có SUBACK thành công cho subscription telemetry hiện tại thì `unknown`; sau SUBACK, telemetry tuổi hơn 30 giây (`>30s`) là `stale`, còn đúng 30 giây hoặc mới hơn là `fresh`. Reconnect/resubscribe, connection close hoặc offline chuyển trạng thái có telemetry thành `unknown` cho đến SUBACK thành công. Chu kỳ telemetry là hằng số 10 giây. Lát cắt freshness được implement trong thay đổi backend tương ứng và đã có unit/integration tests; điều này không khẳng định đã deploy. `stale` không đồng nghĩa offline; freshness này không định nghĩa LWT hoặc event WebSocket.
 
 ### Lịch sử không giới hạn thời gian
 
-Không tự xóa hoặc tổng hợp thay thế dữ liệu thô theo chính sách 30 ngày trong tài liệu cũ. Không giới hạn thời gian lưu là mục tiêu chính sách, **không phải cam kết dung lượng vô hạn**: cần theo dõi tăng trưởng, dung lượng đĩa, backup, phục hồi, chi phí và phương án mở rộng trước khi hết chỗ; dữ liệu đã mất không tự khôi phục. Ở 5–10 node và chu kỳ 5–10 giây, ước tính khoảng 43.200–172.800 bản ghi/ngày, chưa tính index và backup.
+Không tự xóa hoặc tổng hợp thay thế dữ liệu thô theo chính sách 30 ngày trong tài liệu cũ. Không giới hạn thời gian lưu là mục tiêu chính sách, **không phải cam kết dung lượng vô hạn**: cần theo dõi tăng trưởng, dung lượng đĩa, backup, phục hồi, chi phí và phương án mở rộng trước khi hết chỗ; dữ liệu đã mất không tự khôi phục. Ở 5–10 node và chu kỳ 10 giây, ước tính khoảng 43.200–86.400 bản ghi/ngày, chưa tính index và backup.
 
-Đề xuất `GET /api/nodes/kho_A_01/readings?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&limit=100`; khoảng thời gian `[from, to)`, thứ tự `created_at DESC, id DESC`. Dùng keyset cursor opaque chứa cặp `(created_at, id)` để xử lý trùng timestamp; index PostgreSQL phù hợp `(node_id, created_at DESC, id DESC)`. Ràng buộc cursor với node, bộ lọc, thứ tự và interval; kiểm tra/từ chối cursor sai hoặc không tương thích. Giới hạn `limit` có mặc định và trần do server chốt; không tải toàn bộ lịch sử vào một response. Lấy trang tiếp bằng cùng bộ lọc và `cursor` từ response:
+`GET /api/nodes/:id/readings?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&limit=100` đã implement cho admin. `from` và `to` bắt buộc là UTC ISO 8601 (`Z`) và khoảng thời gian là `[from, to)`; phải có `from < to`. `limit` mặc định 100, hợp lệ từ 1 đến 500; thứ tự là `receivedAt DESC, id DESC`. `cursor` opaque ràng buộc node và khoảng thời gian; cursor sai hoặc không khớp trả `400`. Node không tồn tại hoặc inactive trả `404`. Response có `items` (reading DTO camelCase, `id` string) và `next_cursor` (string hoặc `null`):
 
 ```json
-{"items":[{"id":"r102","node_id":"kho_A_01","temperature":32.5,"humidity":78.2,"gas":820,"created_at":"2026-12-01T12:00:00Z"}],"next_cursor":"cursor-opaque-vi-du"}
+{"items":[{"id":"102","nodeId":"kho_A_01","temperature":32.5,"humidity":78.2,"gas":820,"fan":0,"buzzer":0,"mode":"auto","state":"NORMAL","sensorOk":true,"rssi":-61,"uptime":3600,"receivedAt":"2026-12-01T12:00:00.000000Z"}],"next_cursor":"cursor-opaque-vi-du"}
 ```
 
 `next_cursor: null` nghĩa là hết trang. Cursor không phải snapshot: bản ghi mới có thể xuất hiện sau khi bắt đầu duyệt; nếu cần xuất dữ liệu nhất quán phải chốt cơ chế snapshot riêng. `interval` tổng hợp phục vụ biểu đồ là tùy chọn chưa chốt: phải xác định các giá trị hợp lệ, phép tính, ranh giới bucket, timezone, phân trang và cách xử lý khoảng trống; không thay thế dữ liệu thô. Cũng cần chốt giới hạn khoảng truy vấn và xử lý timestamp không hợp lệ.

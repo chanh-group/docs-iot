@@ -4,7 +4,7 @@
 
 ## 1. Quy mô và hợp đồng Compose
 
-Mục tiêu 5–10 node, gồm 2 node thật, gửi telemetry mỗi 5–10 giây. Stack dự kiến: Bun + Elysia, Drizzle + PostgreSQL, MQTT Mosquitto và Docker Compose; Android nhận WebSocket khi app đang chạy và kết nối. Push khi app đóng **chưa chốt**, không dùng Zalo.
+Mục tiêu 5–10 node, gồm 2 node thật, gửi telemetry mỗi 10 giây bằng hằng số. Chỉ coi telemetry có thể quan sát sau SUBACK subscribe telemetry thành công; trước SUBACK, trong reconnect/resubscribe, connection close hoặc offline là `unknown`. Sau SUBACK, quá 30 giây không có telemetry hợp lệ là `stale`, không suy ra offline; node chưa có telemetry được phân biệt riêng. Stack dự kiến: Bun + Elysia, Drizzle + PostgreSQL, MQTT Mosquitto và Docker Compose; Android nhận WebSocket khi app đang chạy và kết nối. Push khi app đóng **chưa chốt**, không dùng Zalo.
 
 Compose cần thể hiện và được kiểm thử theo hợp đồng sau, không giả định tên service, biến môi trường hay cổng cụ thể đã tồn tại:
 
@@ -36,15 +36,15 @@ Chạy từ unit/integration đến end-to-end trên Compose, simulator rồi ha
 
 | Kịch bản | Kết quả cần kiểm tra |
 |---|---|
-| 5–10 node giả, 2 node thật; chu kỳ 5 và 10 giây | Định danh đúng, lưu và hiển thị theo node, không lẫn dữ liệu; quan sát tải DB, broker, backend và dung lượng. |
+| 5–10 node giả, 2 node thật; chu kỳ 10 giây | Định danh đúng, lưu và hiển thị theo node, không lẫn dữ liệu; quan sát tải DB, broker, backend và dung lượng. Kiểm tra freshness chỉ sau SUBACK subscribe telemetry thành công; trước SUBACK, trong reconnect/resubscribe hoặc khi connection close/offline là `unknown`. Sau SUBACK, quá 30 giây là `stale`, không đồng nhất với offline; node chưa có telemetry có trạng thái riêng. |
 | Ẩm 80, trên 80, 70, dưới 70 và dao động | Chỉ mở khi >80, giữ trạng thái trong dải và tại biên; resolve khi <70; quạt auto theo hysteresis cục bộ. |
 | Gas 1500/trên 1500, nhiệt 45/trên 45 | Không mở tại biên, mở trên biên; buzzer cục bộ; kiểm thử hồi phục sau khi ngưỡng hồi phục được chốt. Không tự bật quạt vì khói. |
-| Khởi động MQ-2 | Trong 60 giây firmware báo warmup, backend không mở hoặc resolve gas dựa vào mẫu warmup; sau đó kiểm tra theo trạng thái hợp lệ và hiệu chuẩn thực tế. |
+| Khởi động MQ-2 | Contract telemetry hiện không có trường warmup gas và `sensor_ok` chỉ phản ánh DHT; xác nhận đây là giới hạn, không giả định backend phân biệt được mẫu gas warmup. Kiểm thử/đặc tả mở rộng firmware trước khi yêu cầu backend loại mẫu warmup. |
 | Lỗi DHT/MQ-2, thiếu trường, NaN, sai đơn vị, payload sai/node_id giả | Không đánh giá mẫu không hợp lệ như bình thường; ghi nhận lỗi theo hợp đồng, không crash, không làm lộ dữ liệu node khác. |
 | Firmware event và telemetry đồng thời; gửi lặp QoS 1 | Một alert đang hoạt động cho cùng sự cố; lưu bằng chứng, không spam; kiểm tra event tổng quát không bị gán nhầm nguyên nhân. |
 | Ack đồng thời resolve; retry ack; vượt lại sau resolve | Không hồi sinh alert đã resolve; lưu lịch sử và người ack; đợt mới tạo alert mới. |
-| Rút nguồn node để kích LWT; mất telemetry quá 3 chu kỳ | Tạo offline theo hợp đồng, không tạo trùng; reconnect và dữ liệu mới đối soát đúng. Kiểm tra retained status cũ. |
-| Mất broker/backend/mạng, restart giữa sự cố | Điều khiển cục bộ vẫn hoạt động; không kết luận hàng loạt node offline do backend mất broker; khôi phục và đối soát không nhân bản/resolve sai. Kiểm tra dữ liệu trễ khi hợp đồng replay đã chốt. |
+| Ngừng telemetry quá 30 giây; backend mất kết nối broker; node chưa từng gửi telemetry; rút nguồn node | Phân biệt `stale`, `unknown` và chưa có telemetry; không kết luận offline chỉ từ stale. LWT/offline và retained status được kiểm thử sau khi contract status/LWT được chốt. |
+| Mất broker/backend/mạng, restart giữa sự cố | Điều khiển cục bộ vẫn hoạt động; freshness là `unknown` từ reconnect/connection close/offline cho tới SUBACK subscribe telemetry thành công, không suy ra hàng loạt node offline; khôi phục và đối soát không nhân bản/resolve sai. Kiểm tra dữ liệu trễ khi hợp đồng replay đã chốt. |
 | Android kết nối, ngắt rồi kết nối lại, đóng app | Nhận thay đổi qua WebSocket khi đang kết nối, tải lại trạng thái/lịch sử qua API; không khẳng định có push khi app đóng. |
 | ACL/TLS, credential sai, chứng chỉ hết hạn/sai hostname | Kết nối hoặc thao tác trái phép bị từ chối; node không truy cập topic node khác; không lộ secrets trong log. |
 | Restart container, backup/restore cô lập, đầy đĩa giả lập | Dữ liệu bền vững, cảnh báo/lỗi vận hành rõ ràng; phục hồi và kiểm tra lịch sử, không âm thầm mất dữ liệu. |
@@ -53,7 +53,7 @@ Kiểm thử phần cứng an toàn: dùng dữ liệu giả hoặc nguồn tín
 
 ## 5. Quy trình vận hành và roadmap
 
-1. **Chốt hợp đồng còn lại:** schema MQTT/event, đơn vị gas, warmup, ngưỡng hồi phục gas/nhiệt độ, offline, race và các nội dung chưa chốt trong `07-canh-bao.md`; chốt auth, TLS/ACL, API/WebSocket, Compose và chính sách quạt khi khói. Rule humidity phía backend đã chốt riêng.
+1. **Chốt hợp đồng còn lại:** schema MQTT/event/status và LWT, đơn vị gas, warmup, ngưỡng hồi phục gas/nhiệt độ, tiêu chí offline, race và các nội dung chưa chốt trong `07-canh-bao.md`; chốt auth, TLS/ACL, API/WebSocket, Compose và chính sách quạt khi khói. Rule humidity phía backend đã chốt riêng.
 2. **Dựng nền:** cấu hình Compose, volumes/secrets, migration, broker ACL/TLS và healthcheck; kiểm thử kết nối, từ chối truy cập và backup/restore.
 3. **Tích hợp:** backend đang triển khai lát cắt DB cho rule humidity đã chốt (`sensor_ok=true`, mở `>80%`, hồi phục `<70%`) cùng transaction với reading. Đây chưa phải API/WebSocket hay deployment hoàn tất. Các alert khác, API/realtime và kiểm thử end-to-end với simulator cần làm sau khi contract tương ứng được chốt.
 4. **Thực nghiệm:** hai node thật chạy các kịch bản an toàn; hiệu chuẩn, ghi kết quả, đo độ trễ và vận hành liên tục theo tiêu chí nhóm thống nhất; sau đó thử tải 5–10 node kết hợp simulator.
