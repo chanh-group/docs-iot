@@ -2,7 +2,7 @@
 
 ## Phạm vi và nguyên tắc
 
-Thiết kế đề xuất cho backend Bun/Elysia, Drizzle và PostgreSQL, quy mô 5–10 node (2 node thật). Backend hiện chỉ là khung; các bảng, migration và API dưới đây **chưa được triển khai**. MQTT và các điểm chưa chốt xem [03-mqtt.md](03-mqtt.md).
+Thiết kế cho backend Bun/Elysia, Drizzle và PostgreSQL, quy mô 5–10 node (2 node thật). Trạng thái các phần khác nhau không đồng nhất: schema/API trong tài liệu không mặc nhiên đã triển khai. Cụ thể, backend đang triển khai lát cắt lưu `humidity_high` trong cùng transaction với reading; lát cắt này chưa được xác nhận hoàn tất hoặc triển khai. MQTT và các điểm chưa chốt xem [03-mqtt.md](03-mqtt.md).
 
 Lưu toàn bộ lịch sử nhận hợp lệ **không thời hạn**: không tự xóa, TTL, chỉ giữ 30 ngày hay thay thế dữ liệu thô bằng dữ liệu tổng hợp. Đây là chính sách lưu trữ, không bảo đảm mọi phép đo đến được server: MQTT QoS 0, mất mạng hoặc lỗi DB có thể làm mất bản tin; gửi bù bền vững chưa chốt. Không ghi nhận thiếu dữ liệu như thể đã lưu đủ.
 
@@ -19,10 +19,10 @@ Kiểu và ràng buộc dưới đây là thiết kế, không phải migration 
 | `nodes` | `node_id` PK, `name`, `location`, `is_active`, `last_seen_at` | Chỉ node đã đăng ký được ingest. `last_seen_at` là thời gian server nhận telemetry hợp lệ gần nhất; trạng thái kết nối và cách kết hợp LWT/timeout cần chốt. Không suy ra node online chỉ từ `last_seen_at`. |
 | `readings` | `id`, `node_id`, `temperature`, `humidity`, `gas`, `fan`, `buzzer`, `mode`, `state`, `sensor_ok`, `rssi`, `uptime`, `received_at` | Một bản ghi mỗi telemetry hợp lệ được nhận và ghi thành công. FK `node_id` → `nodes`; giữ đủ trường contract. `received_at` do server gán. Kiểu/nullability khi lỗi cảm biến và tập giá trị `mode`/`state` phải chốt với firmware; không tự đặt giá trị thay thế. |
 | `thresholds` | `node_id` PK/FK, `hum_on`, `hum_off`, `temp_alarm`, `gas_alarm`, `interval_s`, `updated_at` | Cấu hình mong muốn/ghi nhận của từng node, **không chứng minh đã áp dụng**. `hum_off < hum_on`, kiểm tra miền an toàn; giá trị mặc định ví dụ 80, 70, 45, 1500, 10. Ý nghĩa cột và quyền chỉnh phụ thuộc quyết định hằng số/config bên dưới. |
-| `alerts` | `id`, `node_id`, `type`, `value`, `status`, `created_at`, `acknowledged_at`, `acknowledged_by`, `resolved_at` | Lưu lịch sử cảnh báo; ví dụ loại ẩm cao, khí, nhiệt độ, offline, lỗi cảm biến. `open`, `ack`, `resolved` là đề xuất; xác nhận đã xem khác với đã hết nguy hiểm. Chốt rule, chống trùng/cooldown và chuyển trạng thái trước triển khai. |
+| `alerts` | `id`, `node_id`, `type`, `value`, `status`, `created_at`, `acknowledged_at`, `acknowledged_by`, `resolved_at` | Lưu lịch sử cảnh báo; ví dụ loại ẩm cao, khí, nhiệt độ, offline, lỗi cảm biến. Với lát cắt humidity đang được triển khai, rule backend đã chốt: chỉ đánh giá khi `sensor_ok=true`, mở khi `humidity > 80%`, hồi phục khi `< 70%`; giá trị đúng ngưỡng hoặc nằm giữa giữ nguyên trạng thái. Các trạng thái `open`, `ack`, `resolved`, ý nghĩa lưu trữ cuối cùng, chống trùng/cooldown và API ack vẫn cần chốt trước khi mở rộng. |
 | `commands` | `id`, `node_id`, `issued_by`, `payload` JSONB, `created_at`, `publish_status`, `published_at`, `error` | Audit yêu cầu lệnh và kết quả publish; FK tới node/user. Trạng thái ví dụ `pending`, `published`, `publish_failed` chỉ nói về publish, không phải thực thi. Không lưu secret trong payload/lỗi. |
 
-Không xóa `readings`, `alerts` hoặc `commands` khi node/user bị vô hiệu hóa; thiết kế FK theo hướng `RESTRICT`/`NO ACTION` hoặc giữ bản ghi danh tính phù hợp. Ràng buộc `NOT NULL`, `CHECK`, `UNIQUE` và FK phải đồng bộ với validation ở ranh giới MQTT/API; không ép các enum chưa chốt thành constraint cứng. Với dữ liệu lỗi cảm biến, chốt cách biểu diễn và tính nullable trước khi tạo migration.
+Không xóa `readings`, `alerts` hoặc `commands` khi node/user bị vô hiệu hóa; thiết kế FK theo hướng `RESTRICT`/`NO ACTION` hoặc giữ bản ghi danh tính phù hợp. Ràng buộc `NOT NULL`, `CHECK`, `UNIQUE` và FK phải đồng bộ với validation ở ranh giới MQTT/API; không ép các enum chưa chốt thành constraint cứng. Với dữ liệu lỗi cảm biến, chốt cách biểu diễn và tính nullable trước khi tạo migration. Lát cắt đang triển khai không đồng nghĩa API alert, các loại alert khác hay firmware contract đã sẵn sàng.
 
 ## Cấu hình và an toàn
 

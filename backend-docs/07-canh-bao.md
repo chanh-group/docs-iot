@@ -1,6 +1,6 @@
 # 07. Cảnh báo và điều khiển an toàn
 
-> **Trạng thái:** tài liệu thiết kế/hợp đồng đề xuất, chưa chứng minh đã triển khai. Quyết định mới trong tài liệu này thay thế phần Zalo của tài liệu triển khai cũ. Các mục **chưa chốt** cần được firmware, backend và Android thống nhất trước khi lập trình.
+> **Trạng thái:** tài liệu thiết kế/hợp đồng; không phải bằng chứng triển khai hay deployment. Rule humidity phía backend đã được chốt và lát cắt lưu DB đang được triển khai; các loại alert khác và contract firmware/client còn chờ xác nhận. Quyết định mới trong tài liệu này thay thế phần Zalo của tài liệu triển khai cũ.
 
 ## 1. Phạm vi và trách nhiệm
 
@@ -12,17 +12,21 @@ Backend không phải lớp bảo vệ thời gian thực và WebSocket không t
 
 | Loại | Điều kiện mở | Điều kiện hồi phục | Ghi chú |
 |---|---|---|---|
-| `humidity_high` | humidity > 80% | humidity < 70% | Giữ trạng thái ở đúng 70, 80 và giữa hai ngưỡng. Firmware dùng cùng hysteresis cho quạt auto. |
+| `humidity_high` | humidity > 80% | humidity < 70% | Rule backend đã chốt. Chỉ đánh giá khi `sensor_ok=true`; giữ trạng thái ở đúng 70, 80 và giữa hai ngưỡng. Firmware có dùng cùng hysteresis cho quạt auto hay không chưa được xác nhận. |
 | `gas_high` | gas > 1500 | **Chưa chốt** ngưỡng/hysteresis | Đơn vị/thang ADC, hiệu chuẩn và so sánh phải thống nhất theo firmware; 1500 không mặc định là ppm. |
 | `temperature_high` | temperature > 45°C | **Chưa chốt** ngưỡng/hysteresis | Không tự giả định bằng 45°C. |
 | `offline` | LWT offline hoặc quá 3 chu kỳ telemetry | Có bằng chứng node kết nối lại và dữ liệu mới hợp lệ; chi tiết **chưa chốt** | Phân biệt mất kết nối broker/backend với mất node. |
 | `sensor_error` | Firmware báo lỗi hoặc dữ liệu cảm biến không hợp lệ theo hợp đồng | Firmware báo hồi phục và có mẫu hợp lệ; số mẫu **chưa chốt** | Cần xác định lỗi theo từng cảm biến, tiêu chí và quyền tạo cảnh báo. |
 
-Đây là ngưỡng mặc định; nguồn cấu hình, phiên bản và cách đồng bộ backend–firmware **chưa chốt**. Giá trị đúng bằng ngưỡng mở không mở cảnh báo. Không đánh giá vượt ngưỡng bằng giá trị thiếu, NaN, ngoài miền hợp lệ hoặc mẫu cũ; không coi chúng là bình thường để tự resolve. Quy định miền hợp lệ, tuổi mẫu và xử lý từng trường **chưa chốt**.
+Ngưỡng và điều kiện `sensor_ok=true` ở trên là quyết định cho rule humidity phía backend. Không suy ra firmware đã áp dụng cùng ngưỡng/hysteresis, hoặc backend đã hỗ trợ cấu hình từ xa. Với gas/nhiệt độ và các loại alert khác, nguồn cấu hình, giá trị hồi phục và đồng bộ backend–firmware **chưa chốt**. Không đánh giá giá trị thiếu, NaN, ngoài miền hợp lệ hoặc mẫu cũ; không coi chúng là bình thường để tự resolve. Quy định miền hợp lệ, tuổi mẫu và xử lý từng trường vẫn cần chốt.
 
 MQ-2 cần warmup 60 giây sau cấp nguồn/khởi động theo firmware: trong khoảng đó không đánh giá gas và không coi giá trị gas là đã hồi phục. Firmware cần công bố trạng thái warmup/độ tin cậy; cách biểu diễn và xử lý khi backend không biết thời điểm khởi động **chưa chốt**. Warmup không chứng minh cảm biến đã hiệu chuẩn hay an toàn để phát hiện cháy; kiểm chứng phần cứng thực tế là bắt buộc.
 
 Firmware tự bật quạt theo độ ẩm trong chế độ auto và bật buzzer khi nguy hiểm do gas hoặc nhiệt độ. **Không tự bật quạt vì khói/khí**: có thể cấp thêm oxy cho đám cháy. Chính sách quạt đang chạy khi phát hiện khói, tương tác với ẩm cao, lệnh thủ công và mất cảm biến **chưa chốt**; không suy diễn rằng đã có liên động dừng quạt. Cần đánh giá an toàn và thống nhất firmware trước vận hành.
+
+### Trạng thái lát cắt backend đang triển khai
+
+Backend đang được chỉnh để ghi `humidity_high` trong cùng transaction DB với reading: khi `sensor_ok=true`, dùng rule humidity ở trên; khi `sensor_ok=false`, không mở hoặc hồi phục alert. Đây là trạng thái công việc đang triển khai, chưa khẳng định migration đã áp dụng, service đã chạy/deployed, hay có API/UI/WebSocket để đọc hoặc ack alert. MQTT telemetry hiện không cung cấp cam kết giao đủ mọi mẫu.
 
 ## 3. Một sự cố, một cảnh báo
 
