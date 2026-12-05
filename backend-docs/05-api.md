@@ -21,7 +21,7 @@
 | `POST /api/nodes/:id/command` | Gửi lệnh quạt/buzzer | Publish MQTT không xác nhận tác động vật lý. |
 | `GET /api/health` | Kiểm tra sống cho healthcheck | Không tiết lộ bí mật; phân biệt liveness và readiness nếu cần. |
 
-Các route bổ sung **đề xuất, chưa chốt**: `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/users`, `POST /api/nodes`; cần thiết kế thêm cập nhật/vô hiệu hóa tài khoản, cấp quyền node và cấp hoặc thu hồi thông tin MQTT. Không có `POST /api/auth/register` công khai. Cần chốt định danh node, schema tài khoản và vòng đời cấp quyền trước khi khóa contract. Mật khẩu node/MQTT không dùng chung với session người dùng.
+Các route bổ sung **đề xuất, chưa chốt**: `POST /api/users`, `POST /api/nodes`; cần thiết kế thêm cập nhật/vô hiệu hóa tài khoản, cấp quyền node và cấp hoặc thu hồi thông tin MQTT. `POST /api/auth/logout` và `GET /api/auth/me` đã được triển khai cho lát cắt admin browser same-origin; chi tiết, giới hạn và chính sách Origin xem [06-auth-websocket.md](06-auth-websocket.md). Không có `POST /api/auth/register` công khai. Cần chốt định danh node, schema user con và vòng đời cấp quyền trước khi khóa contract. Mật khẩu node/MQTT không dùng chung với session người dùng.
 
 ## Xác thực, quyền và lỗi
 
