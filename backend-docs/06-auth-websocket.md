@@ -19,7 +19,7 @@ Android native cần HTTP client và cookie jar quản lý `Set-Cookie`, gửi c
 
 Cookie được gửi tự động nên `POST`, `PUT`, `PATCH`, `DELETE`, bao gồm login/logout, tạo user/node, ack, đổi ngưỡng và gửi lệnh, phải được bảo vệ CSRF. Đề xuất token CSRF khó đoán gắn session, cấp qua response HTTPS và gửi lại trong header cho request thay đổi trạng thái; với login chưa có session xác thực cần pre-session/token hoặc cơ chế chống login CSRF tương đương. Kiểm tra `Origin` chính xác theo allowlist, có chính sách `Referer` dự phòng khi `Origin` vắng mặt; `SameSite` là lớp bổ sung, không thay thế token. Quy trình cấp token, xử lý Android native thiếu `Origin` và trường hợp thiếu cả hai header cần chốt sao cho không tạo đường bypass cho browser. Không dùng GET để thay đổi trạng thái. CORS không tự ngăn CSRF.
 
-Mặc định admin quản lý tài khoản, node và quyền; user chỉ xem các node được cấp. Quyền ack/điều khiển/cấu hình cho user và mô hình gán node **chưa chốt**, mặc định từ chối. Server kiểm tra quyền cho từng tài nguyên, không tin `node_id` hay role do client gửi. Thay đổi quyền phải ảnh hưởng cả REST lẫn kết nối realtime đang mở.
+Slice alert đầu tiên chỉ cho admin đọc danh sách và ACK; chưa có user-scoped alert access được triển khai. Mô hình role `user`, gán node và quyền user xem node/alert là thiết kế tương lai; quyền điều khiển/cấu hình cho user cũng **chưa chốt**, mặc định từ chối. Server phải kiểm tra quyền cho từng tài nguyên, không tin `node_id` hay role do client gửi. Thay đổi quyền phải ảnh hưởng cả REST lẫn kết nối realtime đang mở.
 
 ## Bun native WebSocket
 
