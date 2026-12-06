@@ -136,7 +136,7 @@ export function createIngestReading(deps: IngestReadingDependencies) {
 }
 ```
 
-Adapter Drizzle thực hiện hai hàm trên; composition root truyền chúng vào. Với implementation thực, phải kiểm tra node đang hoạt động và toàn bộ contract telemetry; cân nhắc race giữa kiểm tra node và insert bằng FK/transaction phù hợp. Không phát WebSocket trước khi transaction lưu thành công. Nếu chỉ một hàm dùng dependency, truyền object trực tiếp cũng được; không bắt buộc factory.
+Adapter Drizzle thực hiện hai hàm trên; composition root truyền chúng vào. Với implementation thực, phải kiểm tra node đang hoạt động và toàn bộ contract telemetry; cân nhắc race giữa kiểm tra node và insert bằng FK/transaction phù hợp. Chỉ phát WebSocket sau khi transaction commit; production cần xem xét transactional outbox và resync để xử lý crash/race, không hứa exactly-once. Nếu chỉ một hàm dùng dependency, truyền object trực tiếp cũng được; không bắt buộc factory.
 
 Ví dụ Elysia kết nối use case tại ranh giới (schema, auth và mapping lỗi chỉ là khung minh họa; endpoint thực phải có đầy đủ các phần đó):
 
@@ -179,7 +179,7 @@ Không đưa ví dụ này vào production nguyên trạng: route thật bắt b
 - Unit test bằng Bun test cho hàm thuần: biên `>` so với `=`, hysteresis, khôi phục, MQ-2 warm-up và lỗi cảm biến theo rule đã chốt. Dùng input/output cụ thể, không mock DB cho rule thuần.
 - Test use case bằng fake dependency nhỏ: node lạ, lỗi lưu, thứ tự sau commit và chống trùng; fake không thay thế test transaction/race thực.
 - Integration test với PostgreSQL/Mosquitto thật trong môi trường test: migration, constraint, transaction, reconnect, ingest và publish. Không dùng dữ liệu production; kiểm tra session, CSRF, quyền từng node và handshake WebSocket.
-- Luồng E2E với node mock: MQTT → DB → WebSocket/REST; command chỉ xác nhận được publish, còn thực thi cần telemetry hoặc ack theo contract. Kiểm tra reconnect và khoảng trống dữ liệu.
+- E2E với node mock: MQTT → DB → WebSocket/REST; kiểm tra telemetry và alert `open`/`ack`/`resolved`, reconnect, resync/outbox và duplicate. Command chỉ xác nhận được publish, còn thực thi cần telemetry hoặc ack theo contract.
 - Review hỏi: code nằm đúng module chưa? Validation ở biên chưa? Domain có phụ thuộc hạ tầng không? Lỗi I/O, cạnh tranh và quyền đã được xét chưa? Abstraction mới giải quyết vấn đề nào? Tên và test có phản ánh đúng hành vi không?
 
-Không bắt đầu bằng cách scaffold toàn bộ sơ đồ. Ưu tiên triển khai từng lát cắt có giá trị: config/kết nối → node đăng ký và ingest → lưu/đọc → auth → alert → realtime/command, đồng bộ tiến độ và contract với nhóm.
+Không bắt đầu bằng cách scaffold toàn bộ sơ đồ. Ưu tiên lát cắt có giá trị theo dependency: config/kết nối → node đăng ký và ingest → lưu/đọc → auth → alert cùng outbox/realtime telemetry + alert (yêu cầu đã chốt cho production) → command và Android push (FCM đã chọn, chưa triển khai; push cho transition thực `opened`/`acknowledged`/`resolved`, ACK lặp không gửi thêm; payload/recipients chưa chốt). Các hạng mục realtime/push này chưa implement; không phát hành production khi chưa có auth native, resync/outbox và xử lý thất bại phù hợp.
