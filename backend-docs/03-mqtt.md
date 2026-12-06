@@ -2,21 +2,23 @@
 
 ## Phạm vi và nguồn sự thật
 
-Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; backend Bun/Elysia và firmware ESP32 có một số lát cắt đã có trong source, nhưng tài liệu này là contract/hướng triển khai, không khẳng định môi trường đã chạy hay deploy. Source hiện tại nối telemetry ingestion vào `index.ts`: backend khởi động MQTT client, subscribe `granary/+/telemetry` và chuyển bản tin telemetry qua ingest/persistence. Firmware `src/main.cpp` chỉ publish telemetry, không subscribe/handle `cmd` hoặc `config`; `control.h` chỉ chạy điều khiển cục bộ. Backend không có command/config route hoặc đường MQTT publish cho lệnh/cấu hình. Backend hiện không subscribe `status`/`event`; contract của hai topic này vẫn chưa được triển khai. Runtime wiring trong source không chứng minh broker thực tế đã kết nối hoặc deployment đã hoạt động. Xem README của từng repo để biết phạm vi code và kiểm thử cụ thể.
+Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; tài liệu này phân biệt contract với trạng thái source, không xác nhận môi trường đã chạy hay deploy. Source `index.ts` nối command client/service và REST routes vào backend startup; migration `0009_mock_ping_commands` tạo bảng command và `0010_command_pong_deadline` thêm deadline phản hồi. Test tích hợp dùng một MQTT client giả làm node không có hardware; không có kết quả kiểm tra firmware thực hay Wokwi. Source wiring và test không chứng minh broker/runtime/deployment production đã hoạt động. Backend hiện chưa subscribe `status`/`event`; firmware source không implement mock command handler.
 
 Contract gốc là `granary/<node_id>/{telemetry,status,event,cmd,config}`. Thời điểm lưu do server gán khi nhận, không yêu cầu đồng bộ đồng hồ ESP32. Chỉ xử lý node đã đăng ký; node lạ bị bỏ qua và ghi log, không tự tạo node.
 
 ## Topic và chiều dữ liệu
 
-| Topic | Chiều | QoS / retain theo kế hoạch gốc | Ý nghĩa |
+| Topic | Chiều | QoS / retain | Ý nghĩa |
 |---|---|---|---|
 | `granary/<node_id>/telemetry` | node → backend | 0 / không | Số đo và trạng thái định kỳ |
 | `granary/<node_id>/status` | node → backend | 1 / có | Trạng thái kết nối; dùng LWT |
 | `granary/<node_id>/event` | node → backend | 1 / không | Chuyển trạng thái hoặc lỗi cảm biến |
-| `granary/<node_id>/cmd` | backend → node | 1 / không | Điều khiển quạt, tắt tiếng buzzer |
-| `granary/<node_id>/config` | backend → node | 1 / có | Ngưỡng và chu kỳ gửi |
+| `granary/<node_id>/mock/cmd` | backend → mock node | 1 / không | Lệnh thử `ping`, không điều khiển actuator |
+| `granary/<node_id>/mock/ack` | mock node → backend | 1 / không | Phản hồi `pong` tương quan với `ping` |
+| `granary/<node_id>/cmd` | backend → node | Chưa chốt | Lệnh actuator tương lai; cần safety contract riêng |
+| `granary/<node_id>/config` | backend → node | 1 / có theo kế hoạch gốc | Cấu hình; chưa triển khai, cần contract riêng |
 
-Theo source hiện tại, backend chỉ subscribe `granary/+/telemetry` với QoS 0, sau đó validate/ingest và lưu telemetry qua application runtime. `status` và `event` chưa được subscribe hoặc xử lý; `cmd` và `config` cũng chưa được publish/xử lý. Vì vậy, implementation hiện tại chỉ bao phủ telemetry, không phải toàn bộ topic contract trong bảng. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Ingestion còn dùng hàng đợi RAM có giới hạn 100 bản tin; khi đầy hoặc hết thời gian drain lúc shutdown, bản tin có thể bị bỏ. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe. Trạng thái này mô tả source, không xác nhận broker/runtime/deployment đã hoạt động.
+Theo source được rà tại thời điểm cập nhật tài liệu, backend subscribe `granary/+/telemetry` với QoS 0, sau đó validate/ingest và lưu telemetry qua application runtime. `status`/`event` chưa được subscribe hoặc xử lý. Command mock ping được nối vào startup trong `index.ts` (REST route, service/repository, MQTT client và persistence); migration DB cần được áp dụng để chạy. Integration test dựng mock node client, không kiểm thử firmware hoặc Wokwi. Command actuator và `config` chưa được triển khai. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Ingestion còn dùng hàng đợi RAM có giới hạn 100 bản tin; khi đầy hoặc hết thời gian drain lúc shutdown, bản tin có thể bị bỏ. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe. Source không xác nhận môi trường/deployment đã hoạt động.
 
 ## Telemetry
 
@@ -48,19 +50,35 @@ Chu kỳ telemetry đã chốt là 10 giây, dùng hằng số; không phải gi
 
 Kế hoạch gốc mô tả node publish `online` khi kết nối và đặt LWT `offline`, cả hai retained; đây chưa phải quyết định contract mới. Payload `status`, cách dùng LWT, QoS/retain và cách hợp nhất với telemetry **chưa chốt**. Không dùng LWT/retained status làm căn cứ thay semantics telemetry đã chốt: chu kỳ 10 giây; chỉ quan sát sau SUBACK subscribe telemetry thành công; reconnect/resubscribe, connection close hoặc offline là `unknown`; sau SUBACK thành công, `stale` khi quá 30 giây không có telemetry hợp lệ; node chưa có telemetry là `no_telemetry`. `stale` không đồng nghĩa `offline`. Cần thống nhất payload, trường và event với firmware trước khi triển khai parser. Event có thể bị giao trùng do QoS 1; không tự tạo nhiều cảnh báo cho cùng một chuyển trạng thái.
 
-## Lệnh và cấu hình
+## Mock ping (chỉ kiểm tra đường đi lệnh/ack)
 
-Ví dụ lệnh theo contract:
+Đây là contract mock duy nhất hiện được mô tả cho command; nó không điều khiển quạt, buzzer hay actuator nào. REST yêu cầu đăng nhập: admin được phép trên mọi node; user cần grant `write` trên node đích (`write` bao gồm `read`). Không suy ra quyền này từ quyền ACK alert; đây là quyền dành riêng cho mock ping. Kiểm tra node/grant tại mỗi request.
+
+REST gửi lệnh qua `POST /api/nodes/:id/commands` với body:
 
 ```json
-{"fan": "on", "buzzer_mute": true}
+{"type":"ping"}
 ```
 
-Ví dụ contract đề xuất: `fan` nhận `auto`, `on`, `off`; `buzzer_mute` là boolean. Chưa chốt lệnh có đủ cả hai trường hay partial update, thời hạn/ý nghĩa mute, ưu tiên lệnh tay so với điều khiển local, timeout và điều kiện từ chối. Tài liệu gốc có yêu cầu firmware tự đưa quạt thủ công về `auto` sau 10 phút, nhưng source firmware đã kiểm tra chưa có manual mode hoặc timeout; không được coi yêu cầu đó là implementation hay bảo đảm. Firmware hiện có hysteresis quạt theo độ ẩm (`>80%` bật, `<70%` tắt) và buzzer theo nhiệt độ `>45°C` hoặc gas raw ADC `>1500` sau warmup 60 giây; giá trị này là prototype, không phải ngưỡng đã được chứng nhận an toàn.
+Backend tạo `command_id` dạng UUID và dùng cùng ID làm correlation ID xuyên suốt DB/API và MQTT. Command được gửi QoS 1, không retained tới `granary/<node_id>/mock/cmd`; payload MQTT:
 
-**Ranh giới trách nhiệm:** backend có thể xác thực session, node/grant, allowlist command, kiểu/enum/range theo contract đã được firmware phê duyệt, giới hạn tần suất, ghi audit intent, publish không-retained tới node được phép và báo chính xác mức kết quả đã biết. Backend không thể xác nhận điều kiện vật lý, cảm biến chuẩn, wiring/relay/fan suitability, cháy/khói, tác động có an toàn hay firmware đang chạy; không tự tạo ngưỡng hoặc quy tắc safety. Quyền `write` hiện cấp cho ACK alert theo code, chưa có nghĩa là đã cấp quyền điều khiển. Không tự bật quạt vì gas/khói, không tự mute cảnh báo an toàn, không bypass local interlock/fail-safe, và không coi backend/broker là vòng điều khiển an toàn. Khi mất mạng, local control phải tiếp tục; firmware có quyền từ chối/giới hạn lệnh theo policy được chủ thiết bị phê duyệt.
+```json
+{"command_id":"550e8400-e29b-41d4-a716-446655440000","type":"ping"}
+```
 
-Lệnh không retained để tránh chạy lại sau reconnect. Publish thành công chỉ cho biết thao tác gửi tới MQTT thành công theo mức QoS; MQTT PUBACK QoS 1 cũng **không chứng minh node đã nhận, thực thi hay thiết bị đã đổi trạng thái**. Telemetry sau đó chỉ là trạng thái quan sát được, không chứng minh lệnh cụ thể gây ra thay đổi. Nếu cần vòng đời lệnh đáng tin cậy, hai phía phải chốt `command_id`, expiry, ack `accepted/rejected/applied`, correlation, dedupe/idempotency, timeout và retry; khi không có ack, trạng thái thực thi là `unknown`. Không retry tự động lệnh có tác dụng không an toàn.
+Mock node phản hồi QoS 1, không retained trên `granary/<node_id>/mock/ack`:
+
+```json
+{"command_id":"550e8400-e29b-41d4-a716-446655440000","status":"pong"}
+```
+
+REST `GET /api/nodes/:id/commands/:command_id` trả riêng `publish_status` và `result`. Publish MQTT QoS 1 thành công (PUBACK callback) cập nhật `publish_status=published`; PUBACK không phải `pong`, không cập nhật `result` và không chứng minh node đã xử lý. Không nhận callback publish trong 5 giây được ghi `publish_status=publish_unknown`, còn lỗi publish xác định được ghi `publish_failed`; trong cả hai trường hợp `result` vẫn độc lập. Mock node chỉ được coi là đã trả lời khi có ack đúng topic/payload và cùng UUID; khi đó `result=pong`.
+
+`ack_deadline_at` được lưu tại thời điểm tạo command, mặc định 30 giây. Sau deadline mà chưa có ack khớp, repository chuyển `result` từ `pending` sang `unknown` khi GET trạng thái hoặc khi xử lý ack đến muộn; không có retry application-command. QoS 1 vẫn có thể retransmit ở tầng giao thức. Ack sai định dạng/topic/UUID không hoàn tất command; duplicate ack không đổi kết quả đã ghi. Source `index.ts` nối các route/service/client khi startup, nhưng source/migration không chứng minh deploy. Integration tests dùng MQTT mock node không có hardware; không tuyên bố firmware hoặc Wokwi đã được kiểm thử.
+
+### Command actuator trong tương lai
+
+Mọi lệnh có tác động actuator (bao gồm quạt/buzzer) nằm ngoài mock ping và cần safety contract riêng được firmware/hardware owner phê duyệt trước khi cấp quyền hoặc triển khai. Contract riêng phải xác định action allowlist, interlock/fail-safe, điều kiện từ chối, quyền, audit, expiry, ack, dedupe, timeout và hành vi mất mạng. Không tự bật quạt vì gas/khói, không tự mute cảnh báo an toàn, không bypass local safety; backend/broker không phải vòng điều khiển an toàn. Không tái sử dụng mock ping như bằng chứng an toàn hoặc như cơ chế điều khiển actuator.
 
 Ví dụ config gốc:
 
@@ -72,22 +90,23 @@ Backend chỉ có thể kiểm tra kiểu, tính đầy đủ, miền giá trị
 
 ### Cấu hình MQTT và chu kỳ telemetry
 
-Yêu cầu hiện tại chốt chu kỳ telemetry 10 giây bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard. Firmware hiện tại cũng dùng hằng số telemetry 10 giây và chưa xử lý config MQTT. Backend source chưa có route, publisher, schema lưu cấu hình hoặc command history; do đó các bước dưới đây là thiết kế, không phải khả năng hiện hành.
+Yêu cầu hiện tại chốt chu kỳ telemetry 10 giây bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard. Firmware hiện tại cũng dùng hằng số telemetry 10 giây và chưa xử lý config MQTT. Chưa tìm thấy route/publisher/schema lưu config trong backend; command ping route/service/client được nối startup nhưng không liên quan đến config. Các bước config dưới đây là thiết kế, không phải khả năng hiện hành.
 
 Nếu được phê duyệt, backend có thể nhận yêu cầu config, kiểm tra node/grant, validate nguyên bản đầy đủ theo schema/version và miền đã được firmware xác nhận, lưu desired config/audit, rồi publish retained. Cần tách desired config (điều định cấu hình) khỏi reported/applied config (firmware xác nhận đã áp dụng); UI phải thể hiện `pending/unknown` đến khi có xác nhận firmware. Server-side validation không chứng minh config an toàn. Chu kỳ telemetry vẫn 10 giây, `interval_s` không điều khiển chu kỳ qua MQTT/dashboard. Trước implementation, quyết định xem firmware có nhận ngưỡng từ xa hay chỉ hằng số, nguồn ưu tiên khi retained khác giá trị mặc định, schema/version tương thích, retained config cũ khi node bị reset/thu hồi, và có giữ/bỏ `interval_s` vì tương thích cũ. Không tự ý đổi payload hoặc hứa hiệu lực trước khi thống nhất.
 
-### Các quyết định bắt buộc trước khi mở quyền command/config
+### Các quyết định riêng cho command actuator/config trong tương lai
 
 - Owner firmware/hardware phê duyệt từng actuator/action, tình huống sử dụng, vùng hoạt động và điều kiện từ chối; đánh giá hazard/impact trước khi cho phép manual override hoặc mute. Nếu chưa có đánh giá, backend không cung cấp điều khiển đó.
-- Xác định `write` có bao gồm command/config hay cần quyền riêng; node scope, admin behavior, audit actor và revocation semantics. Không suy ra từ quyền ACK alert.
-- Chốt command schema (partial/full, enum), command ID/expiry/ack, dedupe, timeout/retry, rate limit và trạng thái UI khi mất kết nối.
+- Mock ping POST: admin hoặc user có `write` trên node; GET trạng thái cho admin hoặc user có `read`/`write`. Đây là quyền mock ping, không suy ra từ ACK alert hay mở quyền actuator/config. Các quyền actuator/config cần chốt riêng.
+- Mock ping chỉ dùng schema `{"type":"ping"}`, UUID correlation, QoS 1 non-retained trên hai topic `mock/cmd` và `mock/ack`. PUBACK cập nhật `publish_status`, không phải `pong`; callback publish timeout 5 giây thành `publish_unknown`, còn không nhận pong trước `ack_deadline_at` 30 giây thành `result=unknown` khi GET/ack xử lý. Không retry application-command.
+- Mọi command actuator/config trong tương lai cần contract riêng, bao gồm quyền, safety review, command ID/expiry/ack, dedupe, timeout/retry policy, rate limit và trạng thái UI khi mất kết nối.
 - Chốt config schema/version, ngưỡng theo phần cứng và đơn vị, invariant/range, persistence, default/fallback, rollback, retained-message lifecycle và ack báo applied.
 - Xác định firmware local policy/interlock có quyền tối cao và hành vi khi MQTT/server mất mạng, stale sensor hoặc reboot; không chuyển trách nhiệm safety sang backend.
-- Chỉ sau khi chốt contract: triển khai broker ACL/topic, DB audit/desired-vs-reported state, REST boundary, MQTT publish/ack ingestion, firmware handler và integration tests dùng broker/DB cô lập.
+- Các mock ping route, DB, MQTT client và ACL đã có trong source; migration cần apply. Điều này không khẳng định firmware handler hoặc deployment đã có. Chỉ triển khai command actuator sau khi chốt contract riêng; dùng broker/DB cô lập cho integration tests.
 
 ## Vận hành và an toàn
 
-- Mosquitto tắt anonymous, mỗi node có tài khoản riêng và ACL: chỉ publish `telemetry`, `status`, `event` của chính nó; chỉ subscribe `cmd`, `config` của chính nó. Backend chỉ được quyền cần thiết. Không đưa mật khẩu vào repo; dùng TLS khi đi qua mạng không tin cậy.
+- Mosquitto tắt anonymous, dùng password file và ACL. Trong `docker/mosquitto/acl`, user `backend` được đọc `granary/+/mock/ack` và publish `granary/+/mock/cmd`; credential node `%u` chỉ được đọc `granary/%u/mock/cmd` và publish `granary/%u/mock/ack`. Các quyền telemetry/status/event/config được giới hạn riêng theo ACL hiện có. Không đưa mật khẩu vào repo; dùng TLS khi đi qua mạng không tin cậy. ACL trong source không chứng minh broker đã cấu hình/deploy ở môi trường nào.
 - Backend và node reconnect có backoff; node tiếp tục điều khiển cục bộ khi mất mạng. Giới hạn log, giám sát lỗi kết nối và lỗi ghi DB. Nếu lưu DB thất bại, không tuyên bố bản tin đã lưu; QoS 0 không bảo đảm phát lại. Cơ chế hàng đợi/gửi bù bền vững chưa chốt.
 - Không dùng MQTT làm cơ chế an toàn duy nhất: MQ-2 cần làm nóng và hiệu chuẩn, ngưỡng phụ thuộc phần cứng; buzzer và logic quạt phải hoạt động tại node ngay cả khi broker/server mất kết nối.
 
