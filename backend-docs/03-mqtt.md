@@ -2,7 +2,7 @@
 
 ## Phạm vi và nguồn sự thật
 
-Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; backend Bun/Elysia và firmware ESP32 có một số lát cắt đã có trong source, nhưng tài liệu này là contract/hướng triển khai, không khẳng định môi trường đã chạy hay deploy. Đã kiểm tra source hiện tại: firmware `src/main.cpp` chỉ publish telemetry, không subscribe/handle `cmd` hoặc `config`; `control.h` chỉ chạy điều khiển cục bộ. Backend không có command/config route hoặc đường MQTT publish cho lệnh/cấu hình; validator telemetry không đồng nghĩa ingest đã được nối. Xem README của từng repo để biết phạm vi code và kiểm thử cụ thể.
+Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; backend Bun/Elysia và firmware ESP32 có một số lát cắt đã có trong source, nhưng tài liệu này là contract/hướng triển khai, không khẳng định môi trường đã chạy hay deploy. Source hiện tại nối telemetry ingestion vào `index.ts`: backend khởi động MQTT client, subscribe `granary/+/telemetry` và chuyển bản tin telemetry qua ingest/persistence. Firmware `src/main.cpp` chỉ publish telemetry, không subscribe/handle `cmd` hoặc `config`; `control.h` chỉ chạy điều khiển cục bộ. Backend không có command/config route hoặc đường MQTT publish cho lệnh/cấu hình. Backend hiện không subscribe `status`/`event`; contract của hai topic này vẫn chưa được triển khai. Runtime wiring trong source không chứng minh broker thực tế đã kết nối hoặc deployment đã hoạt động. Xem README của từng repo để biết phạm vi code và kiểm thử cụ thể.
 
 Contract gốc là `granary/<node_id>/{telemetry,status,event,cmd,config}`. Thời điểm lưu do server gán khi nhận, không yêu cầu đồng bộ đồng hồ ESP32. Chỉ xử lý node đã đăng ký; node lạ bị bỏ qua và ghi log, không tự tạo node.
 
@@ -16,7 +16,7 @@ Contract gốc là `granary/<node_id>/{telemetry,status,event,cmd,config}`. Th�
 | `granary/<node_id>/cmd` | backend → node | 1 / không | Điều khiển quạt, tắt tiếng buzzer |
 | `granary/<node_id>/config` | backend → node | 1 / có | Ngưỡng và chu kỳ gửi |
 
-Theo kiến trúc dự kiến, backend sẽ subscribe ba topic đầu với `granary/+/telemetry`, `granary/+/status`, `granary/+/event`; không xử lý `cmd` hay `config` như dữ liệu từ node. Đây chưa phải mô tả implementation hiện tại: source chưa nối MQTT ingestion vào application runtime. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe.
+Theo source hiện tại, backend chỉ subscribe `granary/+/telemetry` với QoS 0, sau đó validate/ingest và lưu telemetry qua application runtime. `status` và `event` chưa được subscribe hoặc xử lý; `cmd` và `config` cũng chưa được publish/xử lý. Vì vậy, implementation hiện tại chỉ bao phủ telemetry, không phải toàn bộ topic contract trong bảng. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Ingestion còn dùng hàng đợi RAM có giới hạn 100 bản tin; khi đầy hoặc hết thời gian drain lúc shutdown, bản tin có thể bị bỏ. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe. Trạng thái này mô tả source, không xác nhận broker/runtime/deployment đã hoạt động.
 
 ## Telemetry
 
