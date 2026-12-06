@@ -2,7 +2,7 @@
 
 ## Phạm vi và trạng thái
 
-Tài liệu này phân biệt thiết kế với trạng thái source: freshness trong `GET /api/nodes` và các route alert được mô tả theo code đang có trong working tree. Đây là ghi nhận implementation trong source; QE xác nhận integration permission tests pass. Kết quả test không xác nhận migration đã apply hoặc API đang chạy/đã deploy ở bất kỳ môi trường nào. Các đường dẫn cũ lấy từ `IoT - Triển khai.docx`; phương thức, tham số và ý nghĩa cơ bản được giữ làm điểm xuất phát. Những endpoint hoặc hành vi chưa ghi rõ là implemented vẫn là đề xuất/chưa chốt.
+Tài liệu này phân biệt thiết kế với trạng thái source: freshness trong `GET /api/nodes`, route alert và mock ping được mô tả theo code có trong working tree. QE xác nhận integration permission tests của alert pass; đây không xác nhận migration đã apply hay deployment. Command routes/service/client được nối trong `index.ts`; migration `0009_mock_ping_commands` và `0010_command_pong_deadline` phải được apply. Integration test dùng mock MQTT node không có hardware. Không tuyên bố firmware/Wokwi đã được kiểm thử hoặc môi trường đã deploy. Các đường dẫn cũ lấy từ `IoT - Triển khai.docx`; phần command ping là contract mock riêng, không có điều khiển actuator.
 
 Định hướng mới thay thế kế hoạch cũ ở các điểm: Bun + Elysia, Drizzle + PostgreSQL; session truyền thống thay JWT; Bun native WebSocket thay Socket.IO; web và Android là client; cảnh báo trên Android thay Zalo; giữ lịch sử không giới hạn thời gian theo yêu cầu. Mô hình một admin tạo tài khoản con và node, không có đăng ký công khai. Quy mô dự kiến 5–10 node, mỗi node gửi telemetry mỗi 10 giây qua MQTT; REST không phải giao thức telemetry của node.
 
@@ -18,14 +18,15 @@ Tài liệu này phân biệt thiết kế với trạng thái source: freshness
 | `PATCH /api/alerts/:id/ack` | Xác nhận cảnh báo | Theo code trong working tree và integration permission tests QE xác nhận pass: user cần `write` trên node alert; admin toàn quyền. Chưa xác nhận deployed. `open` → `ack`; lặp ACK giữ actor/thời điểm đầu tiên; `resolved` trả `409`. Actor user dùng `acknowledged_by_user_id` từ migration `0007_alert_ack_users`; migration phải apply trước code.
 | `GET /api/nodes/:id/thresholds` | Xem ngưỡng | Theo quyền node. |
 | `PUT /api/nodes/:id/thresholds` | Cập nhật ngưỡng và publish config | Kiểm tra giá trị; lưu server không chứng minh node đã áp dụng. |
-| `POST /api/nodes/:id/command` | Gửi lệnh quạt/buzzer | Publish MQTT không xác nhận tác động vật lý. |
+| `POST /api/nodes/:id/commands` | Gửi mock ping | Admin hoặc user có `write` trên node; chỉ nhận `{ "type": "ping" }`, không điều khiển actuator. Route được nối trong source startup. |
+| `GET /api/nodes/:id/commands/:command_id` | Đọc trạng thái mock ping | UUID; admin hoặc user có `read`/`write` trên node. `publish_status` và `result` độc lập; timeout phản hồi đưa `result` thành `unknown`. Route được nối trong source startup. |
 | `GET /api/health` | Kiểm tra sống cho healthcheck | Không tiết lộ bí mật; phân biệt liveness và readiness nếu cần. |
 
 Các route quản trị user/node hiện có: `POST /api/users`, `POST /api/users/:userId/nodes/:nodeId/permission`, `POST /api/users/:userId/nodes/:nodeId/permission/revoke`, `POST /api/users/:userId/disable`, `POST /api/nodes`, `PATCH /api/nodes/:id`. Đây là các route admin cùng origin, xác thực session cookie; mutation yêu cầu `Origin` khớp `AUTH_ORIGIN` và `Content-Type: application/json`. Tạo user nhận username/password. Gán quyền có thể gửi body `{}` để mặc định `read`, hoặc `{ "permission": "write" }` để cấp `write` tường minh; `permission` nếu có chỉ nhận `read` hoặc `write`. Gán lặp cập nhật permission hiện có. `write` bao gồm `read`; chưa gán thì deny. `POST .../permission/revoke` và disable user thu hồi quyền ở DB. REST kiểm tra quyền trên request; WS kiểm tra ACL khi phát từng event, nhưng event đang xử lý lúc revoke có thể đến sau đó, không có bảo đảm thu hồi tức thời hoặc đóng socket khi chỉ revoke ACL. Chưa có endpoint bật lại user, đổi mật khẩu, hay quản lý secrets MQTT. `POST /api/auth/logout` và `GET /api/auth/me` cũng đã triển khai; chi tiết xem [06-auth-websocket.md](06-auth-websocket.md). Không có `POST /api/auth/register` công khai. Native `POST /api/auth/native/login` và `/api/auth/native/logout` Bearer REST cùng `GET /ws/native` có trong composition hiện tại, chưa xác nhận deployed. Push registration routes `POST /api/push/devices` và `DELETE /api/push/devices/:device_id` được mount cùng worker chỉ khi cấu hình đồng thời `FCM_PROJECT_ID` và `FCM_TOKEN_ENCRYPTION_KEY`; nếu không cấu hình, endpoints không tồn tại và worker không chạy. Alert transition vẫn enqueue `push_tasks` pending transactional, nên tasks có thể tích lũy khi FCM bị opt-out. Worker hiện đánh dấu failed (`task_expired`) task pending có tuổi lớn hơn 1 giờ từ `created_at`, kiểm tra trước recipient resolution và lần nữa sau ADC ngay trước FCM request. Task đúng 1 giờ vẫn dispatch với Android FCM TTL 0 giây; TTL là thời gian còn lại tới mốc một giờ tuổi. Tasks cũ tích lũy khi FCM tắt sẽ hết hạn khi worker chạy lại. Worker gửi tới admin active và user active có session còn hạn, grant `read`/`write` trên node alert; source không có school/tenant scope. Logout xóa session, cascade xóa registrations. Worker bounded-retry xử lý tuần tự trong transaction DB; revoke/logout sau lúc đọc recipient không ngăn chắc request đang bay. FCM acceptance không bảo đảm giao tới thiết bị. Xem [06-auth-websocket.md](06-auth-websocket.md) về cấu hình và semantics.
 
 ## Xác thực, quyền và lỗi
 
-Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, Android và WebSocket xem [06-auth-websocket.md](06-auth-websocket.md). Quyền node được lưu trong `node_permissions`: `read` hoặc `write`; grant không nêu `permission` mặc định là `read`, `write` phải được chỉ rõ và bao gồm `read`, node chưa gán thì deny. Backend kiểm tra quyền node cho `GET /api/nodes`, `GET /api/nodes/:id/latest` và `GET /api/nodes/:id/readings`; admin có toàn quyền. Node ngoài quyền trả `404` ở endpoint theo node để không tiết lộ tài nguyên; danh sách chỉ lọc node được phép. Trong working tree, `GET /api/alerts` dùng grant `read`/`write` của từng node để lọc ngay tại SQL; `PATCH /api/alerts/:id/ack` chỉ cho user có `write` trên node alert, admin có toàn quyền. Các thay đổi này chưa deploy; xem migration `0007_alert_ack_users` để lưu actor user. `write` chưa được chốt cho lệnh hoặc cấu hình; endpoints đổi ngưỡng/điều khiển chưa tồn tại, action cụ thể và giới hạn safety cần quyết định riêng. Thu hồi grant ảnh hưởng các lần kiểm tra ACL WS tiếp theo; event đã bắt đầu xử lý có thể vẫn được gửi sau revoke. Vô hiệu hóa user/session được phát hiện ở lần kiểm tra session kế tiếp, không phải cơ chế thu hồi tức thời. Kiểm tra quyền trên server cho từng node, alert và mỗi thao tác, không dựa vào việc ẩn nút trên UI.
+Dùng HTTPS, session phía server và cookie; chi tiết đăng nhập, CSRF, Android và WebSocket xem [06-auth-websocket.md](06-auth-websocket.md). Quyền node được lưu trong `node_permissions`: `read` hoặc `write`; grant không nêu `permission` mặc định là `read`, `write` phải được chỉ rõ và bao gồm `read`, node chưa gán thì deny. Backend kiểm tra quyền node cho `GET /api/nodes`, `GET /api/nodes/:id/latest` và `GET /api/nodes/:id/readings`; admin có toàn quyền. Node ngoài quyền trả `404` ở endpoint theo node để không tiết lộ tài nguyên; danh sách chỉ lọc node được phép. Trong working tree, `GET /api/alerts` dùng grant `read`/`write` của từng node để lọc ngay tại SQL; `PATCH /api/alerts/:id/ack` chỉ cho user có `write` trên node alert, admin có toàn quyền. Các thay đổi này chưa deploy; xem migration `0007_alert_ack_users` để lưu actor user. Mock ping có contract riêng: admin hoặc user có `write` trên node được gửi `ping`; GET trạng thái yêu cầu admin hoặc `read`/`write` trên node. Source startup nối route, service, DB và MQTT; chỉ cho phép `ping`, không cấp quyền actuator. Integration test dùng mock node không có hardware; không có xác nhận firmware/Wokwi test hoặc deploy. Config từ xa và mọi lệnh actuator vẫn cần quyền/safety contract riêng. Thu hồi grant ảnh hưởng các lần kiểm tra ACL WS tiếp theo; event đã bắt đầu xử lý có thể vẫn được gửi sau revoke. Vô hiệu hóa user/session được phát hiện ở lần kiểm tra session kế tiếp, không phải cơ chế thu hồi tức thời. Kiểm tra quyền trên server cho từng node, alert và mỗi thao tác, không dựa vào việc ẩn nút trên UI.
 
 Đề xuất lỗi nhất quán theo định dạng cũ:
 
@@ -73,9 +74,9 @@ Không tự xóa hoặc tổng hợp thay thế dữ liệu thô theo chính sá
 
 `next_cursor: null` nghĩa là hết trang. Cursor không phải snapshot: bản ghi mới có thể xuất hiện sau khi bắt đầu duyệt; nếu cần xuất dữ liệu nhất quán phải chốt cơ chế snapshot riêng. `interval` tổng hợp phục vụ biểu đồ là tùy chọn chưa chốt: phải xác định các giá trị hợp lệ, phép tính, ranh giới bucket, timezone, phân trang và cách xử lý khoảng trống; không thay thế dữ liệu thô. Cũng cần chốt giới hạn khoảng truy vấn và xử lý timestamp không hợp lệ.
 
-### Cảnh báo, ngưỡng và lệnh
+### Cảnh báo, ngưỡng và mock ping
 
-`GET /api/alerts` và `PATCH /api/alerts/:id/ack` có implementation trong source tree theo mô tả bên dưới; QE xác nhận integration permission tests pass. Kết quả này không xác nhận migration đã apply hoặc API đã deploy. Ngưỡng và command tiếp tục là hợp đồng thiết kế, không khẳng định API đã triển khai.
+`GET /api/alerts` và `PATCH /api/alerts/:id/ack` có implementation trong source tree theo mô tả bên dưới; QE xác nhận integration permission tests pass. Kết quả này không xác nhận migration đã apply hoặc API đã deploy. Mock ping route/service/DB/MQTT client được nối trong `index.ts`; migrations `0009_mock_ping_commands` và `0010_command_pong_deadline` cần apply. MQTT integration tests dùng mock node không có hardware; firmware/Wokwi chưa được kiểm thử. Source không xác nhận deployment/runtime production.
 
 Theo code trong working tree, được QE xác nhận qua integration permission tests, `GET /api/alerts` cho phép `read`/`write` xem alert trên node có grant; admin xem toàn bộ. Chưa xác nhận deployed. Endpoint hỗ trợ các filter tùy chọn `node_id`, `status`, `from`, `to`, cùng `limit` và opaque `cursor`. Dùng khoảng thời gian `[from, to)`, thứ tự `created_at DESC, id DESC`, cursor keyset theo cùng pattern như [lịch sử readings](#lịch-sử-không-giới-hạn-thời-gian). Cursor phải gắn với filter và thứ tự; giới hạn trang có mặc định/trần phía server. Trả `items` và `next_cursor` (null khi hết trang), không tải toàn bộ lịch sử trong một response. User chỉ được xem alert thuộc node có grant phù hợp; admin xem mọi alert.
 
@@ -93,16 +94,28 @@ Theo code trong working tree, được QE xác nhận qua integration permission
 
 Server cần xác thực kiểu, phạm vi, `hum_on > hum_off` và giới hạn phù hợp firmware; đây chỉ là giá trị minh họa, ngưỡng khí phải hiệu chuẩn. Cần chốt đơn vị, validation, lỗi MQTT và trạng thái đồng bộ với node. Không tự bật quạt khi phát hiện khói; điều khiển an toàn vẫn do firmware và thiết kế an toàn quyết định.
 
-`POST /api/nodes/kho_A_01/command`:
+Mock ping chỉ là kiểm tra đường đi lệnh/ack và không điều khiển actuator. `POST /api/nodes/:id/commands` yêu cầu session hợp lệ; admin được phép trên mọi node, user cần grant `write` trên node (`write` bao gồm `read`). Body:
 
 ```json
-{"fan":"auto","buzzer_mute":true}
+{"type":"ping"}
 ```
 
-Ví dụ response `202 Accepted` **đề xuất** chỉ khi backend đã nhận yêu cầu để xử lý, với trạng thái phản ánh chính xác bước đã đạt:
+Backend tạo `command_id` dạng UUID, dùng làm correlation ID, rồi publish QoS 1 non-retained lên `granary/<node_id>/mock/cmd` với payload:
 
 ```json
-{"command_id":"c1","status":"accepted"}
+{"command_id":"550e8400-e29b-41d4-a716-446655440000","type":"ping"}
 ```
 
-`accepted` không có nghĩa broker đã nhận, node đã nhận, hay quạt/buzzer đã hoạt động. Ngay cả xác nhận publish MQTT/QoS cũng không xác nhận thực thi vật lý. Hiển thị trạng thái quan sát từ telemetry sau đó; muốn tương quan lệnh và xác nhận thực thi cần contract firmware riêng, hiện chưa chốt. Quy tắc timeout, retry/idempotency, node offline và vòng đời lệnh cũng cần thống nhất; tránh tự retry lệnh có tác dụng không an toàn.
+Mock node phản hồi QoS 1 non-retained trên `granary/<node_id>/mock/ack`:
+
+```json
+{"command_id":"550e8400-e29b-41d4-a716-446655440000","status":"pong"}
+```
+
+`GET /api/nodes/:id/commands/:command_id` đọc trạng thái command. Response chứa `publish_status` (`pending`, `published`, `publish_failed`, `publish_unknown`) và `result` (`pending`, `pong`, `unknown`); hai trường mô tả hai kết quả độc lập. `published` nghĩa MQTT QoS 1 publish callback/PUBACK đã xác nhận publish ở tầng broker; không có nghĩa node nhận hay chạy lệnh. Nếu callback không đến trong 5 giây, `publish_status=publish_unknown`; lỗi publish xác định được là `publish_failed`. Cả hai trạng thái publish không tự quyết định `result`.
+
+Backend lưu `ack_deadline_at` khi tạo command, mặc định 30 giây. Ack `{"command_id":"<uuid>","status":"pong"}` trên đúng `granary/<node_id>/mock/ack`, có UUID khớp và trước deadline, chuyển `result` sang `pong`. Khi deadline đã qua mà chưa có pong, repository chuyển `result` từ `pending` sang `unknown` trong lần GET trạng thái hoặc khi xử lý ack muộn; không retry application-command. MQTT QoS 1 có thể retransmit ở tầng giao thức. Ack sai format/topic/UUID bị bỏ qua; ack trùng không ghi đè kết quả đã chốt.
+
+Source hiện mount route/service/client qua `index.ts`; DTO và schema phân biệt hai trạng thái. Integration test dùng mock MQTT client không có hardware. Đây không phải bằng chứng firmware/Wokwi đã chạy, broker production đã kết nối, migration đã apply hoặc hệ thống đã deploy.
+
+Đây là mock ping contract và implementation source cho lệnh không tác động vật lý; không khẳng định production runtime/deployment đã hoạt động. Lệnh actuator/quạt/buzzer không thuộc contract này; cần safety contract riêng được firmware/hardware owner phê duyệt, gồm quyền, allowlist, interlock/fail-safe, từ chối, audit, expiry, ack, timeout và retry policy. Không tái sử dụng mock ping làm bằng chứng an toàn hoặc điều khiển actuator.
