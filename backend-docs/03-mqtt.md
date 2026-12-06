@@ -2,7 +2,7 @@
 
 ## Phạm vi và nguồn sự thật
 
-Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; backend Bun/Elysia nhận dữ liệu và lưu PostgreSQL qua Drizzle. Backend hiện mới là khung, tài liệu này là contract và hướng triển khai, không khẳng định chức năng đã có.
+Hệ thống dự kiến 5–10 node, trong đó demo có 2 ESP32 thật (`kho_A_01`, `kho_A_02`), dùng DHT22, MQ-2, quạt và buzzer. Mosquitto là broker; backend Bun/Elysia và firmware ESP32 có một số lát cắt đã có trong source, nhưng tài liệu này là contract/hướng triển khai, không khẳng định môi trường đã chạy hay deploy. Đã kiểm tra source hiện tại: firmware `src/main.cpp` chỉ publish telemetry, không subscribe/handle `cmd` hoặc `config`; `control.h` chỉ chạy điều khiển cục bộ. Backend không có command/config route hoặc đường MQTT publish cho lệnh/cấu hình; validator telemetry không đồng nghĩa ingest đã được nối. Xem README của từng repo để biết phạm vi code và kiểm thử cụ thể.
 
 Contract gốc là `granary/<node_id>/{telemetry,status,event,cmd,config}`. Thời điểm lưu do server gán khi nhận, không yêu cầu đồng bộ đồng hồ ESP32. Chỉ xử lý node đã đăng ký; node lạ bị bỏ qua và ghi log, không tự tạo node.
 
@@ -16,7 +16,7 @@ Contract gốc là `granary/<node_id>/{telemetry,status,event,cmd,config}`. Th�
 | `granary/<node_id>/cmd` | backend → node | 1 / không | Điều khiển quạt, tắt tiếng buzzer |
 | `granary/<node_id>/config` | backend → node | 1 / có | Ngưỡng và chu kỳ gửi |
 
-Backend subscribe ba topic đầu với `granary/+/telemetry`, `granary/+/status`, `granary/+/event`; không xử lý `cmd` hay `config` như dữ liệu từ node. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe.
+Theo kiến trúc dự kiến, backend sẽ subscribe ba topic đầu với `granary/+/telemetry`, `granary/+/status`, `granary/+/event`; không xử lý `cmd` hay `config` như dữ liệu từ node. Đây chưa phải mô tả implementation hiện tại: source chưa nối MQTT ingestion vào application runtime. MQTT QoS 1 có thể giao trùng; QoS 0 có thể mất. Không suy ra lưu đủ mọi mẫu đã đo chỉ từ việc subscribe.
 
 ## Telemetry
 
@@ -56,9 +56,11 @@ Ví dụ lệnh theo contract:
 {"fan": "on", "buzzer_mute": true}
 ```
 
-`fan` nhận `auto`, `on`, `off`; `buzzer_mute` là boolean. Cần chốt lệnh có bắt buộc đủ cả hai trường hay cho phép một phần, và ý nghĩa/thời hạn mute. Firmware chịu trách nhiệm tự đưa chế độ quạt thủ công về `auto` sau 10 phút; backend không được thay firmware bảo đảm timeout. Lệnh không retained để tránh tự chạy lại sau reconnect. Validate quyền, node, payload và các giới hạn an toàn trước khi publish. Không tự bật quạt chỉ vì phát hiện khói/khí; việc ghi đè thủ công và mute phải được đánh giá an toàn tại firmware.
+Ví dụ contract đề xuất: `fan` nhận `auto`, `on`, `off`; `buzzer_mute` là boolean. Chưa chốt lệnh có đủ cả hai trường hay partial update, thời hạn/ý nghĩa mute, ưu tiên lệnh tay so với điều khiển local, timeout và điều kiện từ chối. Tài liệu gốc có yêu cầu firmware tự đưa quạt thủ công về `auto` sau 10 phút, nhưng source firmware đã kiểm tra chưa có manual mode hoặc timeout; không được coi yêu cầu đó là implementation hay bảo đảm. Firmware hiện có hysteresis quạt theo độ ẩm (`>80%` bật, `<70%` tắt) và buzzer theo nhiệt độ `>45°C` hoặc gas raw ADC `>1500` sau warmup 60 giây; giá trị này là prototype, không phải ngưỡng đã được chứng nhận an toàn.
 
-Publish thành công chỉ cho biết thao tác gửi tới MQTT thành công theo mức QoS, **không chứng minh node đã nhận, thực thi hay thiết bị đã đổi trạng thái**. MQTT PUBACK của QoS 1 cũng không phải xác nhận thực thi. Telemetry sau đó có thể cho thấy trạng thái quan sát được nhưng không chứng minh đó là kết quả của một lệnh cụ thể; contract chưa có `command_id`/ack. Khi mất kết nối hoặc timeout, hiển thị kết quả thực thi là chưa biết; không tự đánh dấu thành công hay tự phát lại lệnh nguy hiểm.
+**Ranh giới trách nhiệm:** backend có thể xác thực session, node/grant, allowlist command, kiểu/enum/range theo contract đã được firmware phê duyệt, giới hạn tần suất, ghi audit intent, publish không-retained tới node được phép và báo chính xác mức kết quả đã biết. Backend không thể xác nhận điều kiện vật lý, cảm biến chuẩn, wiring/relay/fan suitability, cháy/khói, tác động có an toàn hay firmware đang chạy; không tự tạo ngưỡng hoặc quy tắc safety. Quyền `write` hiện cấp cho ACK alert theo code, chưa có nghĩa là đã cấp quyền điều khiển. Không tự bật quạt vì gas/khói, không tự mute cảnh báo an toàn, không bypass local interlock/fail-safe, và không coi backend/broker là vòng điều khiển an toàn. Khi mất mạng, local control phải tiếp tục; firmware có quyền từ chối/giới hạn lệnh theo policy được chủ thiết bị phê duyệt.
+
+Lệnh không retained để tránh chạy lại sau reconnect. Publish thành công chỉ cho biết thao tác gửi tới MQTT thành công theo mức QoS; MQTT PUBACK QoS 1 cũng **không chứng minh node đã nhận, thực thi hay thiết bị đã đổi trạng thái**. Telemetry sau đó chỉ là trạng thái quan sát được, không chứng minh lệnh cụ thể gây ra thay đổi. Nếu cần vòng đời lệnh đáng tin cậy, hai phía phải chốt `command_id`, expiry, ack `accepted/rejected/applied`, correlation, dedupe/idempotency, timeout và retry; khi không có ack, trạng thái thực thi là `unknown`. Không retry tự động lệnh có tác dụng không an toàn.
 
 Ví dụ config gốc:
 
@@ -66,11 +68,22 @@ Ví dụ config gốc:
 {"hum_on": 80, "hum_off": 70, "temp_alarm": 45, "gas_alarm": 1500, "interval_s": 10}
 ```
 
-Kiểm tra kiểu, miền giá trị an toàn và `hum_off < hum_on`; phạm vi nhiệt độ, gas, chu kỳ và chính sách giá trị biên cần nhóm firmware chốt theo phần cứng. Không publish config sai. Retained config được broker gửi lại khi node subscribe; khi cập nhật cần gửi **đầy đủ** cấu hình hợp lệ, tránh bản retained một phần ghi đè cấu hình hoàn chỉnh. Trạng thái publish không chứng minh firmware đã áp dụng/lưu config; muốn xác nhận cần mở rộng contract.
+Backend chỉ có thể kiểm tra kiểu, tính đầy đủ, miền giá trị và invariant đã được owner firmware/hardware phê duyệt; `hum_off < hum_on` là invariant logic, không tự xác nhận ngưỡng phù hợp với kho, cảm biến, actuator hay an toàn. Phạm vi nhiệt độ/gas, đơn vị/hiệu chuẩn, biên inclusive/exclusive, warmup, versioning, persistence/reboot, rollback và fallback khi config sai cần firmware/hardware chốt. Không publish config sai hoặc chưa được phê duyệt. Config retained được broker phát lại cho subscriber; gửi bản **đầy đủ**, versioned và có quy tắc thay thế/rollback để tránh node dùng config cũ/không tương thích. Retained config không phải command an toàn và có thể áp dụng sau reconnect; không chứa thao tác tức thời nguy hiểm. Publish không chứng minh firmware đã xác thực, áp dụng hay lưu cấu hình; muốn xác nhận cần ack/version trong telemetry hoặc event và contract cụ thể.
 
 ### Cấu hình MQTT và chu kỳ telemetry
 
-Yêu cầu hiện tại chốt chu kỳ telemetry 10 giây bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard rồi publish retained. Hai cách này không tự tương thích. Chu kỳ telemetry đã chốt là 10 giây bằng hằng số; `interval_s` không điều khiển chu kỳ qua MQTT/dashboard. Cần chốt firmware có nhận các ngưỡng qua `config` hay toàn bộ là hằng số, giá trị ưu tiên khi retained config khác firmware, và việc loại bỏ hay giữ `interval_s` trong payload tương thích cũ. Không tự ý đổi payload config hoặc hứa config có hiệu lực trước khi thống nhất.
+Yêu cầu hiện tại chốt chu kỳ telemetry 10 giây bằng **hằng số**; tài liệu triển khai cũ lại cho chỉnh ngưỡng và `interval_s` qua dashboard. Firmware hiện tại cũng dùng hằng số telemetry 10 giây và chưa xử lý config MQTT. Backend source chưa có route, publisher, schema lưu cấu hình hoặc command history; do đó các bước dưới đây là thiết kế, không phải khả năng hiện hành.
+
+Nếu được phê duyệt, backend có thể nhận yêu cầu config, kiểm tra node/grant, validate nguyên bản đầy đủ theo schema/version và miền đã được firmware xác nhận, lưu desired config/audit, rồi publish retained. Cần tách desired config (điều định cấu hình) khỏi reported/applied config (firmware xác nhận đã áp dụng); UI phải thể hiện `pending/unknown` đến khi có xác nhận firmware. Server-side validation không chứng minh config an toàn. Chu kỳ telemetry vẫn 10 giây, `interval_s` không điều khiển chu kỳ qua MQTT/dashboard. Trước implementation, quyết định xem firmware có nhận ngưỡng từ xa hay chỉ hằng số, nguồn ưu tiên khi retained khác giá trị mặc định, schema/version tương thích, retained config cũ khi node bị reset/thu hồi, và có giữ/bỏ `interval_s` vì tương thích cũ. Không tự ý đổi payload hoặc hứa hiệu lực trước khi thống nhất.
+
+### Các quyết định bắt buộc trước khi mở quyền command/config
+
+- Owner firmware/hardware phê duyệt từng actuator/action, tình huống sử dụng, vùng hoạt động và điều kiện từ chối; đánh giá hazard/impact trước khi cho phép manual override hoặc mute. Nếu chưa có đánh giá, backend không cung cấp điều khiển đó.
+- Xác định `write` có bao gồm command/config hay cần quyền riêng; node scope, admin behavior, audit actor và revocation semantics. Không suy ra từ quyền ACK alert.
+- Chốt command schema (partial/full, enum), command ID/expiry/ack, dedupe, timeout/retry, rate limit và trạng thái UI khi mất kết nối.
+- Chốt config schema/version, ngưỡng theo phần cứng và đơn vị, invariant/range, persistence, default/fallback, rollback, retained-message lifecycle và ack báo applied.
+- Xác định firmware local policy/interlock có quyền tối cao và hành vi khi MQTT/server mất mạng, stale sensor hoặc reboot; không chuyển trách nhiệm safety sang backend.
+- Chỉ sau khi chốt contract: triển khai broker ACL/topic, DB audit/desired-vs-reported state, REST boundary, MQTT publish/ack ingestion, firmware handler và integration tests dùng broker/DB cô lập.
 
 ## Vận hành và an toàn
 
